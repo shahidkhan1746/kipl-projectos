@@ -299,10 +299,10 @@ export class FuelService {
       const found = await this.machines.query('SELECT 1 FROM office_assets WHERE id = $1 AND project_id = $2', [dto.assetId, dto.projectId])
       if (!found.length) throw new BadRequestException('That asset is not in this project\'s register')
     }
-    const hired = dto.ownership === 'hired'
+    const owned = dto.ownership === 'owned'
     return {
       projectId: dto.projectId, name, kind: text(dto.kind), ownership: dto.ownership,
-      ownerName: hired ? text(dto.ownerName) : null, assetId: hired ? null : dto.assetId ?? null,
+      ownerName: owned ? null : text(dto.ownerName), assetId: owned ? dto.assetId ?? null : null,
       operator: text(dto.operator), fuelType: dto.fuelType, meterUnit: dto.meterUnit,
       logbookNames: text(dto.logbookNames), active: dto.active ?? true,
     }

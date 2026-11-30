@@ -89,6 +89,29 @@ describe('summary for a period', () => {
     expect(summarise(rows, machines, '2026-11-01', '2026-11-23').cover.petrol).toEqual({ dailyAverage: null, daysOfCover: null, windowDays: 0 })
   })
 
+  it('lists diesel given to staff for their own vehicles apart from the machines, with no meter asked for', () => {
+    const withCar: MachineInput[] = [...machines, { id: 'car', name: "Rinku's car", ownership: 'staff', ownerName: 'Rinku', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'km' }]
+    const rows = runLedger([
+      e('receipt', '2026-11-01', 1000, { rate: 96.42 }),
+      e('issue', '2026-11-02', 200, { machineId: 'pc210', meterReading: 100 }),
+      e('issue', '2026-11-05', 200, { machineId: 'pc210', meterReading: 116 }),
+      e('issue', '2026-11-03', 10, { machineId: 'car' }),
+      e('issue', '2026-11-06', 10, { machineId: 'car', meterReading: 52000 }),
+      e('issue', '2026-11-07', 10, { machineId: 'car', meterReading: 51000 }),
+    ], withCar)
+    const s = summarise(rows, withCar, '2026-11-01', '2026-11-30')
+    // Out of stock and costed like any issue: 30 L at 96.42.
+    expect(s.staff).toEqual([{ person: 'Rinku', litres: 30, fills: 3, cost: 2892.6, vehicles: ["Rinku's car"] }])
+    expect(s.totals.diesel.issued).toBe(430)
+    expect(s.stock.diesel.closing).toBe(570)
+    // Not plant: no burn rate, no meter warnings, and the Komatsu's own burn is untouched by it.
+    const car = s.machines.find(m => m.machineId === 'car')!
+    expect([car.ownership, car.meterRate, car.logbookRate]).toEqual(['staff', null, null])
+    expect(s.warnings.filter(w => w.kind === 'no_meter' || w.kind === 'meter_backwards')).toEqual([])
+    expect(s.machines.find(m => m.machineId === 'pc210')!.meterRate).toBe(12.5)
+    expect(s.hiredOwners).toEqual([])
+  })
+
   it('works out litres per hour from meter readings at each fill', () => {
     const rows = runLedger([
       e('receipt', '2026-11-01', 1000),

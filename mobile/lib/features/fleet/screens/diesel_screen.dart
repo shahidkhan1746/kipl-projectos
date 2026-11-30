@@ -118,7 +118,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
       if (_isIssue) ...{
         'machineId': _machineId,
         'operator': _text(_operator),
-        'meterReading': _noMeter ? null : _num(_meter),
+        'meterReading': _noMeter || machine?.staff == true ? null : _num(_meter),
       } else ...{
         'rate': _num(_rate),
         'amount': _num(_amount),
@@ -256,6 +256,8 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.next,
             ),
+            // A staff member's own car is not plant: no meter is asked for.
+            if (machine?.staff != true) ...[
             const SizedBox(height: Space.lg),
             KiplTextField(
               key: const ValueKey('meter'),
@@ -280,6 +282,15 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
               value: _noMeter,
               onChanged: canRecord ? (v) => setState(() => _noMeter = v) : null,
             ),
+            ],
+            if (machine?.staff == true)
+              _Note(
+                icon: Icons.person_outline,
+                tone: status.neutral,
+                text: '${machine!.name} is ${machine.ownerName ?? 'a staff member'}\'s own vehicle. '
+                    'This is diesel given as an allowance: it comes out of stock, '
+                    'but is listed apart from the machines. No meter reading is needed.',
+              ),
             if (machine?.hired == true)
               _Note(
                 icon: Icons.handshake_outlined,
@@ -332,11 +343,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           KiplTextField(
             key: const ValueKey('remarks'),
             controller: _remarks,
-            label: _isIssue && _noMeter ? 'Why the meter was not read' : 'Remarks',
+            label: _isIssue && _noMeter && machine?.staff != true ? 'Why the meter was not read' : 'Remarks',
             enabled: canRecord,
             maxLines: 2,
             textCapitalization: TextCapitalization.sentences,
-            validator: (v) => _isIssue && _noMeter && (v ?? '').trim().isEmpty
+            validator: (v) => _isIssue && _noMeter && machine?.staff != true && (v ?? '').trim().isEmpty
                 ? 'Say why the meter was not read'
                 : null,
           ),
@@ -397,6 +408,15 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
                   'month. Check it against their bill.',
             ),
           ],
+          for (final p in state.staffByPerson.entries) ...[
+            const SizedBox(height: Space.md),
+            _Note(
+              icon: Icons.person_outline,
+              tone: status.neutral,
+              text: '${litresLabel(p.value)} given to ${p.key} this month for their own '
+                  'vehicle: a staff allowance, not machine work.',
+            ),
+          ],
           if (state.pump != null) ...[
             const SizedBox(height: Space.xl),
             Text('Pump account', style: theme.textTheme.titleSmall),
@@ -406,11 +426,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           const SizedBox(height: Space.xl),
           Text('By machine this month', style: theme.textTheme.titleSmall),
           const SizedBox(height: Space.sm),
-          for (final m in state.machineUse.where((m) => m.fills > 0)) ...[
+          for (final m in state.machineUse.where((m) => m.fills > 0 && !m.staff)) ...[
             MachineUseCard(use: m, totalIssued: state.issuedThisMonth),
             const SizedBox(height: Space.sm),
           ],
-          if (state.machineUse.every((m) => m.fills == 0))
+          if (state.machineUse.every((m) => m.fills == 0 || m.staff))
             Text('No diesel issued this month yet.', style: theme.textTheme.bodySmall),
           const SizedBox(height: Space.xl),
           Text('Entries this month', style: theme.textTheme.titleSmall),

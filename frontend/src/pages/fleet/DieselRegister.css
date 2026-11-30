@@ -137,6 +137,9 @@
 .dz-hired{display:flex;gap:10px;align-items:flex-start;margin:0;padding:14px 18px;border-top:1px solid var(--line);color:#7c2d12;font-size:12.5px;line-height:1.55;
   background:linear-gradient(90deg,rgba(254,243,199,.8),rgba(255,228,230,.5))}
 .dz-hired svg{flex-shrink:0;color:#d97706;margin-top:1px}
+/* Diesel given to staff for their own vehicles: violet, apart from the hire firms' amber. */
+.dz-hired.dz-staff{color:#4c1d95;background:linear-gradient(90deg,rgba(139,92,246,.08),transparent 60%)}
+.dz-hired.dz-staff svg{color:#7c3aed}
 
 /* ── Register table ──────────────────────────────────────────────────────── */
 .dz-scroll{overflow-x:auto}

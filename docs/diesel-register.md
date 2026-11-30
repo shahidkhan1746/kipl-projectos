@@ -38,6 +38,12 @@ Record each fill in one place only. If the same fill is recorded both ways, the 
 - **Warnings:** stock below zero, purchases with no rate, fills with no meter reading, a meter reading lower than the last one, and logbook diesel for a machine not on the list.
 - **Days left (the dial):** litres issued per day over the last 14 days, or since the register began if that is sooner, and the stock now divided by that rate. The dial reads 0 to 10+ days: red under 2 days ("Buy diesel now"), amber under 4 ("Running low"), green beyond. It is always worked out to today, whatever month is open. If nothing was issued in that window there is no rate, and the dial says so instead of guessing. It shows days, not how full the tank is, because the store's capacity is not recorded. The website and the app show the same dial.
 
+## Staff allowances
+
+Diesel given from the store to a staff member for their own vehicle, such as Rinku's car for the commute (he operates the Komatsu and works late). The vehicle is listed once under Machines as "A staff member's own (allowance)", naming the person; Rinku's car is already there.
+
+Each fill is entered by hand as an issue to that vehicle. It comes out of stock and is costed at the average rate like any issue, so the stock stays right. It is not machine work: no meter reading is asked for, it raises no meter warnings, it has no burn rate, and it is listed on its own as "Given to staff", on the page, the PDF and the app. Entering it against the Komatsu instead would inflate the machine's burn; leaving it out would make the stock come up short with nothing to show why.
+
 ## Pump account
 
 The site buys its diesel from Hazratbal Filling Station against an advance. The pump account keeps that advance: money paid in, diesel taken, and what is left.

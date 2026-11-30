@@ -7,9 +7,9 @@ import { toast } from '@/lib/notify'
 import { projectsApi } from '@/api/projects.api'
 import { fuelApi } from '@/api/fuel.api'
 import { PAYMENT_MODES } from '@/api/fuel.api'
-import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, MachineUse, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
+import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, MachineUse, Ownership, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
 import { localToday } from '../assets/assetHelpers'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, rowParty, rupees, shortDate } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, rowParty, rupees, shortDate, staffLine } from './dieselRegister'
 import type { CoverLevel } from './dieselRegister'
 import { AdvanceTrend, StockGauge, StockTrend } from './DieselCharts'
 import './DieselRegister.css'
@@ -135,8 +135,9 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
       <div className="dz-panel dz-panel-machines">
         <h2><Truck size={18} weight="duotone" />By machine <small>{monthLabel(month)}</small></h2>
         <div className="dz-mgrid">
-          {reg.summary.machines.map(m => <MachineCard key={m.machineId} m={m} share={monthIssued ? m.litres / monthIssued : 0} />)}
+          {reg.summary.machines.filter(m => m.ownership !== 'staff').map(m => <MachineCard key={m.machineId} m={m} share={monthIssued ? m.litres / monthIssued : 0} />)}
         </div>
+        {reg.summary.staff.map(p => <p key={p.person} className="dz-hired dz-staff"><User size={18} weight="duotone" /><span><strong>Given to staff.</strong> {staffLine(p)} Out of stock and costed like any issue, but not counted as machine work.</span></p>)}
         {reg.summary.hiredOwners.map(o => <p key={o.ownerName} className="dz-hired"><Handshake size={18} weight="duotone" /><span><strong>{litres(o.litres)}</strong> went into {o.ownerName}&apos;s machines ({o.machines.join(', ')}){o.cost ? `, worth ${rupees(o.cost)}` : ''}. Check it against their hire terms and bill.</span></p>)}
       </div>
 
@@ -401,6 +402,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const [billNo, setBillNo] = useState(row?.billNo ?? '')
   const [remarks, setRemarks] = useState(row?.remarks ?? '')
   const unit = machine?.meterUnit === 'km' ? 'Odometer (km)' : 'Hour meter (hours)'
+  const staffVehicle = machine?.ownership === 'staff'
   const litresNum = Number(qty)
   const autoAmount = kind === 'receipt' && rate && qty && !amount ? Math.round(Number(rate) * litresNum) : null
 
@@ -410,7 +412,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         projectId, entryType: kind, date, fuelType: machine?.fuelType ?? 'diesel',
         litres: kind === 'adjustment' && direction === 'less' ? -litresNum : litresNum,
         remarks: remarks.trim() || null,
-        ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || meter === '' ? null : Number(meter) } : {}),
+        ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || staffVehicle || meter === '' ? null : Number(meter) } : {}),
         ...(kind === 'receipt' ? {
           rate: rate === '' ? null : Number(rate), amount: amount === '' ? null : Number(amount), billNo: billNo.trim() || null,
           supplierId: chosen?.id ?? null, supplier: chosen ? null : supplier.trim() || null,
@@ -424,9 +426,10 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
       onSaved()
     },
   })
-  const meterMissing = kind === 'issue' && !noMeter && meter === ''
+  // A staff member's own car is not plant: no meter is asked for.
+  const meterMissing = kind === 'issue' && !staffVehicle && !noMeter && meter === ''
   // "Other" with no name would quietly become the default pump on the server.
-  const blocked = !date || !(litresNum > 0) || (kind === 'issue' && (!machineId || meterMissing || (noMeter && !remarks.trim()))) || (kind === 'adjustment' && !remarks.trim())
+  const blocked = !date || !(litresNum > 0) || (kind === 'issue' && (!machineId || meterMissing || (noMeter && !staffVehicle && !remarks.trim()))) || (kind === 'adjustment' && !remarks.trim())
     || (kind === 'receipt' && !chosen && !supplier.trim())
   const billValue = amount ? Number(amount) : rate && qty ? Number(rate) * litresNum : null
   const fromAdvance = kind === 'receipt' && chosen && reg.pump?.supplier.id === chosen.id ? reg.pump : null
@@ -439,7 +442,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         <legend>Machine *</legend>
         <div>{active.map(m => <label key={m.id} className={machineId === m.id ? 'is-on' : ''}>
           <input type="radio" name="machine" value={m.id} checked={machineId === m.id} onChange={() => { setMachineId(m.id); if (!row) setOperator(m.operator ?? '') }} />
-          <strong>{m.name}</strong><small>{m.ownership === 'hired' ? `Hired · ${m.ownerName}` : `Own${m.operator ? ` · ${m.operator}` : ''}`}</small>
+          <strong>{m.name}</strong><small>{m.ownership === 'hired' ? `Hired · ${m.ownerName}` : m.ownership === 'staff' ? `Staff allowance · ${m.ownerName}` : `Own${m.operator ? ` · ${m.operator}` : ''}`}</small>
         </label>)}</div>
       </fieldset>}
       <div className="dz-grid">
@@ -448,7 +451,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         <label>{kind === 'adjustment' ? 'By how many litres *' : 'Litres *'}<input inputMode="decimal" type="number" min="0.1" step="0.1" required value={qty} onChange={e => setQty(e.target.value)} /></label>
         {kind === 'issue' && <>
           <label>Operator<input value={operator} maxLength={120} onChange={e => setOperator(e.target.value)} placeholder={machine?.operator ?? 'Who took the diesel'} /></label>
-          <label>{unit} {noMeter ? '' : '*'}<input inputMode="decimal" type="number" min="0" step="0.1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder={machine ? 'Reading when filled' : 'Choose the machine first'} /></label>
+          {!staffVehicle && <label>{unit} {noMeter ? '' : '*'}<input inputMode="decimal" type="number" min="0" step="0.1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder={machine ? 'Reading when filled' : 'Choose the machine first'} /></label>}
         </>}
         {kind === 'receipt' && <>
           <label>Rate (₹ per litre)<input inputMode="decimal" type="number" min="0" step="0.01" value={rate} onChange={e => setRate(e.target.value)} /></label>
@@ -463,12 +466,13 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
           {listed.length > 0 && !chosen && <label className="dz-span2">Supplier name *<input value={supplier} maxLength={160} onChange={e => setSupplier(e.target.value)} placeholder="Not paid from any advance" /></label>}
         </>}
       </div>
-      {kind === 'issue' && <label className="dz-check"><input type="checkbox" checked={noMeter} onChange={e => setNoMeter(e.target.checked)} />Meter not read (say why below)</label>}
-      <label>{kind === 'adjustment' ? 'Reason *' : noMeter ? 'Why the meter was not read *' : 'Remarks'}<textarea maxLength={1000} value={remarks} onChange={e => setRemarks(e.target.value)} placeholder={kind === 'adjustment' ? 'e.g. Dip check of the drums on 30 Nov' : ''} /></label>
+      {kind === 'issue' && !staffVehicle && <label className="dz-check"><input type="checkbox" checked={noMeter} onChange={e => setNoMeter(e.target.checked)} />Meter not read (say why below)</label>}
+      <label>{kind === 'adjustment' ? 'Reason *' : noMeter && !staffVehicle ? 'Why the meter was not read *' : 'Remarks'}<textarea maxLength={1000} value={remarks} onChange={e => setRemarks(e.target.value)} placeholder={kind === 'adjustment' ? 'e.g. Dip check of the drums on 30 Nov' : ''} /></label>
       {fromAdvance && <p className={`dz-note${advanceAfter !== null && advanceAfter < 0 ? ' dz-note-warn' : ''}`}>
         Paid from the advance with {fromAdvance.supplier.name}: {rupees(fromAdvance.balance)} left now
         {advanceAfter !== null ? (advanceAfter < 0 ? `, ${rupees(-advanceAfter)} short after this bill. The pump would be giving credit.` : `, ${rupees(advanceAfter)} after this bill.`) : '.'}
       </p>}
+      {kind === 'issue' && staffVehicle && <p className="dz-note">{machine.name} is {machine.ownerName}&apos;s own vehicle. This is diesel given to them as an allowance: it comes out of stock and is costed, but is listed apart from the machines. No meter reading is needed.</p>}
       {kind === 'issue' && machine?.ownership === 'hired' && <p className="dz-note">{machine.name} is hired from {machine.ownerName}. This diesel will be listed against their machines for checking against their bill.</p>}
       {mutation.isError && <div className="dz-error" role="alert">{message(mutation.error)}</div>}
     </form>
@@ -496,7 +500,7 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
   const mutation = useMutation({
     mutationFn: async () => {
       const v = editing!.values
-      const body = { ...v, name: v.name.trim(), ownerName: v.ownership === 'hired' ? v.ownerName?.trim() || null : null, kind: v.kind?.trim() || null, operator: v.operator?.trim() || null, logbookNames: v.logbookNames?.trim() || null }
+      const body = { ...v, name: v.name.trim(), ownerName: v.ownership === 'owned' ? null : v.ownerName?.trim() || null, kind: v.kind?.trim() || null, operator: v.operator?.trim() || null, logbookNames: v.logbookNames?.trim() || null }
       return editing!.id ? fuelApi.updateMachine(editing!.id, body) : fuelApi.createMachine(body)
     },
     onSuccess: () => { toast.success('Machine saved'); setEditing(null); onSaved() },
@@ -504,10 +508,10 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
   const v = editing?.values
   return <Modal open title={editing ? (editing.id ? `Edit ${editing.values.name}` : 'Add a machine') : 'Machines that take diesel'} width={620} onClose={() => { if (!mutation.isPending) onClose() }}
     footer={editing
-      ? <div className="dz-form-footer"><button onClick={() => setEditing(null)} disabled={mutation.isPending}>Back</button><button className="dz-primary" disabled={!v?.name.trim() || (v.ownership === 'hired' && !v.ownerName?.trim()) || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Saving…' : 'Save machine'}</button></div>
+      ? <div className="dz-form-footer"><button onClick={() => setEditing(null)} disabled={mutation.isPending}>Back</button><button className="dz-primary" disabled={!v?.name.trim() || (v.ownership !== 'owned' && !v.ownerName?.trim()) || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Saving…' : 'Save machine'}</button></div>
       : <div className="dz-form-footer"><button onClick={onClose}>Close</button><button className="dz-primary" onClick={() => setEditing({ id: null, values: BLANK_MACHINE(projectId) })}><Plus size={15} />Add machine</button></div>}>
     {!editing ? <ul className="dz-machine-list">{machines.map(m => <li key={m.id} className={m.active ? '' : 'is-off'}>
-      <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', m.meterUnit === 'km' ? 'Odometer' : 'Hour meter', !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
+      <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : m.ownership === 'staff' ? `${m.ownerName}'s own vehicle (staff allowance)` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', m.meterUnit === 'km' ? 'Odometer' : 'Hour meter', !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
         {m.logbookNames && <small>Logbook names: {m.logbookNames}</small>}</div>
       <button onClick={() => setEditing({ id: m.id, values: { projectId, name: m.name, kind: m.kind ?? '', ownership: m.ownership, ownerName: m.ownerName ?? '', assetId: m.assetId, operator: m.operator ?? '', fuelType: m.fuelType, meterUnit: m.meterUnit, logbookNames: m.logbookNames ?? '', active: m.active } })}>Edit</button>
     </li>)}</ul>
@@ -515,8 +519,9 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
         <div className="dz-grid">
           <label>Name *<input value={v!.name} maxLength={120} onChange={e => set('name', e.target.value)} placeholder="e.g. Sany excavator" /></label>
           <label>Type<input value={v!.kind ?? ''} maxLength={60} onChange={e => set('kind', e.target.value)} placeholder="Excavator, Roller, DG set…" /></label>
-          <label>Ownership<select value={v!.ownership} onChange={e => set('ownership', e.target.value as 'owned' | 'hired')}><option value="owned">Our own</option><option value="hired">Hired</option></select></label>
+          <label>Ownership<select value={v!.ownership} onChange={e => set('ownership', e.target.value as Ownership)}><option value="owned">Our own</option><option value="hired">Hired</option><option value="staff">A staff member&apos;s own (allowance)</option></select></label>
           {v!.ownership === 'hired' && <label>Hired from *<input value={v!.ownerName ?? ''} maxLength={160} onChange={e => set('ownerName', e.target.value)} placeholder="e.g. Wani Infra" /></label>}
+          {v!.ownership === 'staff' && <label>Staff member *<input value={v!.ownerName ?? ''} maxLength={160} onChange={e => set('ownerName', e.target.value)} placeholder="e.g. Rinku" /></label>}
           <label>Regular operator<input value={v!.operator ?? ''} maxLength={120} onChange={e => set('operator', e.target.value)} /></label>
           <label>Fuel<select value={v!.fuelType} onChange={e => set('fuelType', e.target.value as 'diesel' | 'petrol')}><option value="diesel">Diesel</option><option value="petrol">Petrol</option></select></label>
           <label>Meter<select value={v!.meterUnit} onChange={e => set('meterUnit', e.target.value as 'hours' | 'km')}><option value="hours">Hour meter</option><option value="km">Odometer (km)</option></select></label>

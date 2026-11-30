@@ -29,6 +29,7 @@ const _register = DieselState(
     FuelMachine(id: 'dg', name: 'Mahindra Powerol DG set'),
     FuelMachine(id: 'sany', name: 'Sany excavator', hired: true, ownerName: 'Wani Infra'),
     FuelMachine(id: 'roller', name: 'Road roller', hired: true, ownerName: 'Wani Infra'),
+    FuelMachine(id: 'car', name: "Rinku's car", staff: true, ownerName: 'Rinku', operator: 'Rinku', meterUnit: 'km'),
   ],
   entries: [
     FuelEntryRow(id: 'e9', entryType: 'issue', date: '2026-11-23', litres: 50, balance: 300, machineId: 'jcb', operator: 'Yasir'),
@@ -46,6 +47,7 @@ const _register = DieselState(
   receivedThisMonth: 1000,
   issuedThisMonth: 720,
   hiredByFirm: {'Wani Infra': 250},
+  staffByPerson: {'Rinku': 20},
   warnings: ['Komatsu PC210 excavator: no meter reading at any fill, so its consumption cannot be checked.'],
   dailyAverage: 180,
   daysOfCover: 1.7,
@@ -155,6 +157,21 @@ void main() {
       expect(pumpStatusText(owed), 'More diesel taken than paid for: ₹36,229 owed to HFS. Pay before the next delivery.');
       expect(PumpSummary.fromJson(null), isNull);
       expect(_pump.unused, closeTo(0.6006, 0.001));
+    });
+
+    test('a staff member\'s own vehicle is an allowance, kept apart from the machines', () {
+      final car = FuelMachine.fromJson({'id': 'c', 'name': "Rinku's car", 'ownership': 'staff', 'ownerName': 'Rinku', 'operator': 'Rinku', 'meterUnit': 'km'});
+      expect([car.staff, car.hired, car.subtitle], [true, false, 'Staff allowance · Rinku']);
+      final use = MachineUse.fromJson({'machineId': 'c', 'name': "Rinku's car", 'ownership': 'staff', 'litres': 20, 'fills': 2, 'meterUnit': 'km'});
+      expect(use.staff, isTrue);
+      final state = parseRegister({
+        'summary': {
+          'staff': [
+            {'person': 'Rinku', 'litres': '20.00', 'fills': 2, 'cost': 1928.4, 'vehicles': ["Rinku's car"]},
+          ],
+        },
+      });
+      expect(state.staffByPerson, {'Rinku': 20});
     });
 
     test('warnings are put in words', () {
@@ -284,6 +301,26 @@ void main() {
       expect(find.text('₹5,00,000'), findsOneWidget);
       expect(find.text('25 Nov · NEFT · 814629437'), findsOneWidget);
       await snap(t, 'diesel_pump');
+    });
+
+    testWidgets('diesel for a staff member\'s own car asks for no meter, and says it is an allowance', (t) async {
+      await settle(t, app());
+      await t.tap(find.text("Rinku's car"));
+      await t.pumpAndSettle();
+      expect(find.text('Staff allowance · Rinku'), findsOneWidget);
+      await scrollTo(t, find.textContaining('own vehicle. This is diesel given as an allowance'));
+      expect(find.textContaining('No meter reading is needed'), findsOneWidget);
+      expect(find.byKey(const ValueKey('meter')), findsNothing);
+      expect(find.byKey(const ValueKey('noMeter')), findsNothing);
+      expect(fieldHolds(t, 'Rinku'), isTrue);
+    });
+
+    testWidgets('the stock tab lists diesel given to staff apart from the machines', (t) async {
+      await settle(t, app());
+      await t.tap(find.text('Stock'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.textContaining('given to Rinku this month'));
+      expect(find.text('20 L given to Rinku this month for their own vehicle: a staff allowance, not machine work.'), findsOneWidget);
     });
 
     testWidgets('people without field rights can look but not record', (t) async {

@@ -12,6 +12,12 @@ class FuelMachine {
   final String id;
   final String name;
   final bool hired;
+
+  /// A staff member's own vehicle, given diesel as an allowance (Rinku's car).
+  /// Not plant: no meter is asked for.
+  final bool staff;
+
+  /// The hire firm, or for a staff vehicle the person it belongs to.
   final String? ownerName;
   final String? operator;
   final String meterUnit;
@@ -22,6 +28,7 @@ class FuelMachine {
     required this.id,
     required this.name,
     this.hired = false,
+    this.staff = false,
     this.ownerName,
     this.operator,
     this.meterUnit = 'hours',
@@ -31,15 +38,18 @@ class FuelMachine {
 
   bool get usesKm => meterUnit == 'km';
 
-  /// "Own · Rinku" or "Hired · Wani Infra".
+  /// "Own · Rinku", "Hired · Wani Infra" or "Staff allowance · Rinku".
   String get subtitle => hired
       ? 'Hired · ${ownerName ?? 'firm not named'}'
-      : (operator == null || operator!.isEmpty ? 'Own' : 'Own · $operator');
+      : staff
+          ? 'Staff allowance · ${ownerName ?? operator ?? 'not named'}'
+          : (operator == null || operator!.isEmpty ? 'Own' : 'Own · $operator');
 
   factory FuelMachine.fromJson(Map<String, dynamic> json) => FuelMachine(
         id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? 'Machine',
         hired: json['ownership'] == 'hired',
+        staff: json['ownership'] == 'staff',
         ownerName: json['ownerName'] as String?,
         operator: json['operator'] as String?,
         meterUnit: json['meterUnit'] as String? ?? 'hours',
@@ -105,6 +115,9 @@ class MachineUse {
   final String machineId;
   final String name;
   final bool hired;
+
+  /// A staff member's own vehicle: listed apart from the machines.
+  final bool staff;
   final String? ownerName;
   final double litres;
   final int fills;
@@ -116,6 +129,7 @@ class MachineUse {
     required this.machineId,
     required this.name,
     this.hired = false,
+    this.staff = false,
     this.ownerName,
     required this.litres,
     required this.fills,
@@ -133,6 +147,7 @@ class MachineUse {
       machineId: json['machineId'] as String? ?? '',
       name: json['name'] as String? ?? 'Machine',
       hired: json['ownership'] == 'hired',
+      staff: json['ownership'] == 'staff',
       ownerName: json['ownerName'] as String?,
       litres: jsonDouble(json['litres']) ?? 0,
       fills: fills,
@@ -245,6 +260,9 @@ class DieselState {
 
   /// Diesel put into hired machines this month, by hire firm.
   final Map<String, double> hiredByFirm;
+
+  /// Diesel given to staff for their own vehicles this month, by person.
+  final Map<String, double> staffByPerson;
   final List<String> warnings;
 
   /// Litres issued per day recently (the last [coverWindowDays] days), and
@@ -272,6 +290,7 @@ class DieselState {
     this.receivedThisMonth = 0,
     this.issuedThisMonth = 0,
     this.hiredByFirm = const {},
+    this.staffByPerson = const {},
     this.warnings = const [],
     this.dailyAverage,
     this.daysOfCover,
@@ -300,6 +319,7 @@ class DieselState {
     double? receivedThisMonth,
     double? issuedThisMonth,
     Map<String, double>? hiredByFirm,
+    Map<String, double>? staffByPerson,
     List<String>? warnings,
     double? dailyAverage,
     double? daysOfCover,
@@ -320,6 +340,7 @@ class DieselState {
         receivedThisMonth: receivedThisMonth ?? this.receivedThisMonth,
         issuedThisMonth: issuedThisMonth ?? this.issuedThisMonth,
         hiredByFirm: hiredByFirm ?? this.hiredByFirm,
+        staffByPerson: staffByPerson ?? this.staffByPerson,
         warnings: warnings ?? this.warnings,
         dailyAverage: dailyAverage ?? this.dailyAverage,
         daysOfCover: daysOfCover ?? this.daysOfCover,
@@ -440,6 +461,10 @@ DieselState parseRegister(Map<String, dynamic> data) {
       for (final o in (summary['hiredOwners'] as List? ?? []))
         (o as Map)['ownerName'] as String? ?? 'Hire firm':
             jsonDouble(o['litres']) ?? 0,
+    },
+    staffByPerson: {
+      for (final p in (summary['staff'] as List? ?? []))
+        (p as Map)['person'] as String? ?? 'Staff member': jsonDouble(p['litres']) ?? 0,
     },
     warnings: describeWarnings(summary['warnings'] as List? ?? []),
     dailyAverage: jsonDouble(cover['dailyAverage']),

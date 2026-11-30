@@ -39,7 +39,8 @@ export class FuelMachineDto {
   @IsString() @IsNotEmpty() @MaxLength(120) name: string
   @IsOptional() @IsString() @MaxLength(60) kind?: string | null
   @IsIn(MACHINE_OWNERSHIP) ownership: (typeof MACHINE_OWNERSHIP)[number]
-  @ValidateIf(o => o.ownership === 'hired') @IsString() @IsNotEmpty({ message: 'Name the firm the machine is hired from' }) @MaxLength(160) ownerName?: string | null
+  @ValidateIf(o => o.ownership === 'hired' || o.ownership === 'staff')
+  @IsString() @IsNotEmpty({ message: 'Name the hire firm, or the staff member the vehicle belongs to' }) @MaxLength(160) ownerName?: string | null
   @IsOptional() @IsUUID() assetId?: string | null
   @IsOptional() @IsString() @MaxLength(120) operator?: string | null
   @IsIn(FUEL_TYPES) fuelType: (typeof FUEL_TYPES)[number]

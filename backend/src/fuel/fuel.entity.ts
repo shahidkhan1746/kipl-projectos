@@ -18,7 +18,8 @@ export type FuelType = (typeof FUEL_TYPES)[number]
 export const FUEL_ENTRY_TYPES = ['receipt', 'issue', 'adjustment'] as const
 export type FuelEntryType = (typeof FUEL_ENTRY_TYPES)[number]
 
-export const MACHINE_OWNERSHIP = ['owned', 'hired'] as const
+/** owned: the company's. hired: from a hire firm. staff: a staff member's own vehicle, given diesel as an allowance. */
+export const MACHINE_OWNERSHIP = ['owned', 'hired', 'staff'] as const
 export type MachineOwnership = (typeof MACHINE_OWNERSHIP)[number]
 
 export const METER_UNITS = ['hours', 'km'] as const
@@ -34,7 +35,10 @@ export class FuelMachine extends BaseEntity {
   /** Excavator, Backhoe loader, Roller, DG set, Car… */
   @Column({ type: 'varchar', length: 60, nullable: true }) kind: string | null
   @Column({ type: 'varchar', length: 10, default: 'owned' }) ownership: MachineOwnership
-  /** Who it is hired from. Required for hired machines: diesel put into them is checked against that firm's bill. */
+  /**
+   * Hired machines: the firm, whose bill the diesel is checked against.
+   * Staff vehicles: the staff member it belongs to. Required for both.
+   */
   @Column({ name: 'owner_name', type: 'varchar', length: 160, nullable: true }) ownerName: string | null
   /** The asset register record, for machines the company owns. */
   @Column({ name: 'asset_id', type: 'uuid', nullable: true }) assetId: string | null

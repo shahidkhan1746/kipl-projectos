@@ -3,10 +3,13 @@ import api from './client'
 export type FuelType = 'diesel' | 'petrol'
 export type FuelEntryType = 'receipt' | 'issue' | 'adjustment'
 export type MeterUnit = 'hours' | 'km'
+/** owned: the company's. hired: a hire firm's. staff: a staff member's own vehicle, given diesel as an allowance. */
+export type Ownership = 'owned' | 'hired' | 'staff'
 
 export interface FuelMachine {
   id: string; projectId: string; name: string; kind: string | null
-  ownership: 'owned' | 'hired'; ownerName: string | null; assetId: string | null
+  /** ownerName: the hire firm (hired) or the staff member (staff). */
+  ownership: Ownership; ownerName: string | null; assetId: string | null
   operator: string | null; fuelType: FuelType; meterUnit: MeterUnit
   /** Names the Fleet logbook uses for it, comma-separated. */
   logbookNames: string | null
@@ -56,7 +59,7 @@ export interface PumpAccount {
 export interface FuelRow extends FuelEntry { balance: number; cost: number | null; averageRate: number | null }
 
 export interface MachineUse {
-  machineId: string; name: string; ownership: 'owned' | 'hired'; ownerName: string | null; operator: string | null
+  machineId: string; name: string; ownership: Ownership; ownerName: string | null; operator: string | null
   fuelType: FuelType; meterUnit: MeterUnit
   litres: number; cost: number | null; fills: number; fillsWithoutMeter: number
   lastMeter: number | null; lastFillDate: string | null
@@ -75,6 +78,8 @@ export interface FuelSummary {
   totals: Record<FuelType, { received: number; receivedAmount: number; issued: number; issuedCost: number; issuedPricedLitres: number; adjusted: number }>
   machines: MachineUse[]
   hiredOwners: { ownerName: string; litres: number; cost: number | null; machines: string[] }[]
+  /** Diesel given to staff for their own vehicles, by person. Out of stock like any issue; not machine work. */
+  staff: { person: string; litres: number; fills: number; cost: number | null; vehicles: string[] }[]
   warnings: FuelWarning[]
   /** Litres issued per day recently (up to 14 days), and how many days the stock lasts at that rate. */
   cover: Record<FuelType, { dailyAverage: number | null; daysOfCover: number | null; windowDays: number }>

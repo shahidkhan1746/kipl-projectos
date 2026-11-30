@@ -125,6 +125,24 @@ describe('FuelService entries', () => {
   })
 })
 
+describe('FuelService staff vehicles', () => {
+  const car = (over: any = {}) => ({ projectId: PROJECT, name: "Rinku's car", kind: 'Car', ownership: 'staff', ownerName: 'Rinku', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'km', assetId: 'a55e7000-0000-4000-8000-000000000008', ...over } as any)
+
+  it('keeps the staff member a vehicle belongs to, and never links it to a company asset', async () => {
+    const { service } = setup()
+    const saved = await service.createMachine(car(), user)
+    expect(saved).toMatchObject({ ownership: 'staff', ownerName: 'Rinku', assetId: null })
+  })
+
+  it('takes diesel to a staff vehicle without a meter reading', async () => {
+    const { service } = setup()
+    const saved = await service.createMachine(car(), user)
+    const { entry, warnings } = await service.createEntry({ projectId: PROJECT, entryType: 'issue', date: '2026-11-22', litres: 10, machineId: saved.id } as any, user)
+    expect(entry).toMatchObject({ machineId: saved.id, operator: 'Rinku', meterReading: null, litres: 10 })
+    expect(warnings.filter(w => w.kind === 'meter_backwards')).toEqual([])
+  })
+})
+
 describe('FuelService pump account', () => {
   const receipt = (over: any = {}) => ({ projectId: PROJECT, entryType: 'receipt', date: '2026-11-25', litres: 600, ...over } as any)
   const payment = (over: any = {}) => ({ projectId: PROJECT, date: '2026-11-25', amount: 500000, mode: 'NEFT', reference: '814629437', ...over } as any)
