@@ -1,25 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import type { FuelMachine, FuelRegister, FuelRow } from '@/api/fuel.api'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, registerCsv, registerFileName, renderRegisterPdf, rowParty } from './dieselRegister'
+import type { FuelMachine, FuelRegister, FuelRow, PumpAccount } from '@/api/fuel.api'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine } from './dieselRegister'
 
 const machine = (over: Partial<FuelMachine>): FuelMachine => ({
   id: 'pc210', projectId: 'p', name: 'Komatsu PC210 excavator', kind: 'Excavator', ownership: 'owned', ownerName: null, assetId: null,
   operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210', active: true, ...over,
 })
-const machines = [machine({}), machine({ id: 'sany', name: 'Sany excavator', ownership: 'hired', ownerName: 'Wani Infra', operator: null })]
+const machines = [machine({}), machine({ id: 'sany', name: 'Sany excavator', ownership: 'hired', ownerName: 'Wani Infra', operator: null }),
+  machine({ id: 'car', name: "Rinku's car", kind: 'Car', ownership: 'staff', ownerName: 'Rinku', meterUnit: 'km', logbookNames: null })]
 const row = (over: Partial<FuelRow>): FuelRow => ({
   id: Math.random().toString(36), projectId: 'p', entryType: 'issue', fuelType: 'diesel', date: '2026-11-22', litres: 200,
   rate: null, amount: null, supplier: null, billNo: null, machineId: 'pc210', operator: 'Rinku', meterReading: null,
   logbookMachine: null, fleetLogId: null, remarks: null, photoUrl: null, recordedByName: 'Site Engineer', createdAt: '2026-11-22T06:00:00Z',
-  voidedAt: null, voidedByName: null, voidReason: null, balance: 400, cost: null, averageRate: null, ...over,
+  voidedAt: null, voidedByName: null, voidReason: null, supplierId: null, balance: 400, cost: null, averageRate: null, ...over,
+})
+/** The Hazratbal Filling Station account as the sheet left it on 25 Nov 2026. */
+const pump = (over: Partial<PumpAccount> = {}): PumpAccount => ({
+  supplier: { id: 'hfs', name: 'Hazratbal Filling Station', rate: 96.42 },
+  paid: 736229, taken: 294081, litresTaken: 3050, balance: 442148, balanceLitres: 4585, daysCovered: 44.6, warning: null,
+  lastPayment: { date: '2026-11-25', amount: 500000, mode: 'NEFT', reference: '814629437' }, lines: [], ...over,
 })
 const register = (entries: FuelRow[]): FuelRegister => ({
   from: '2026-11-01', to: '2026-11-23', today: '2026-11-23', machines, entries, voided: [],
+  suppliers: [{ id: 'hfs', projectId: 'p', name: 'Hazratbal Filling Station', rate: 96.42, isDefault: true, active: true }], pump: pump(),
   summary: {
     stock: { diesel: { opening: 0, closing: 300, now: 300 }, petrol: { opening: 0, closing: 0, now: 0 } },
     totals: { diesel: { received: 1000, receivedAmount: 0, issued: 720, issuedCost: 0, issuedPricedLitres: 0, adjusted: 20 }, petrol: { received: 0, receivedAmount: 0, issued: 0, issuedCost: 0, issuedPricedLitres: 0, adjusted: 0 } },
     machines: [{ machineId: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', ownerName: null, operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', litres: 400, cost: null, fills: 2, fillsWithoutMeter: 2, lastMeter: null, lastFillDate: '2026-11-22', meterRate: null, logbookUse: null, logbookRate: null }],
     hiredOwners: [{ ownerName: 'Wani Infra', litres: 250, cost: null, machines: ['Sany excavator', 'Road roller'] }],
+    staff: [{ person: 'Rinku', litres: 20, fills: 2, cost: 1928.4, vehicles: ["Rinku's car"] }],
     warnings: [],
     cover: { diesel: { dailyAverage: 180, daysOfCover: 1.7, windowDays: 4 }, petrol: { dailyAverage: null, daysOfCover: null, windowDays: 0 } },
   },
@@ -38,6 +47,7 @@ describe('register text', () => {
   it('names the machine, the hire firm, or the supplier', () => {
     expect(rowParty(row({}), byId)).toBe('Komatsu PC210 excavator')
     expect(rowParty(row({ machineId: 'sany' }), byId)).toBe('Sany excavator (Wani Infra)')
+    expect(rowParty(row({ machineId: 'car', litres: 10 }), byId)).toBe("Rinku's car (staff allowance)")
     expect(rowParty(row({ machineId: null, logbookMachine: 'Tipper' }), byId)).toBe('Tipper (not on the machine list)')
     expect(rowParty(row({ entryType: 'receipt', machineId: null, supplier: 'HP pump, Nishat', billNo: '448' }), byId)).toBe('HP pump, Nishat · Bill 448')
   })
@@ -80,6 +90,11 @@ describe('exports', () => {
     expect(text).toContain('Store keeper')
     expect(text).toContain('Rs 37,000')
     expect(text).toContain('Cost shown only where the purchase rate is known')
+    expect(text).toContain('PUMP ACCOUNT')
+    expect(text).toContain('GIVEN TO STAFF')
+    expect(text).toContain('Rinku: 20 L in 2 fills')
+    expect(text).toContain('Rs 1,928')
+    expect(text).toContain('Rs 4,42,148 left')
     expect(registerFileName('2026-11', 'pdf')).toBe('KIPL-diesel-register-2026-11.pdf')
   })
 })
@@ -108,5 +123,31 @@ describe('stock gauge and trend', () => {
       ['2026-11-22', 20, 200, 0],
       ['2026-11-23', 20, 0, 0],
     ])
+  })
+})
+
+describe('pump account', () => {
+  it('sums up the advance, with the rate in paise', () => {
+    expect(perLitre(96.42)).toBe('96.42')
+    expect(perLitre(97)).toBe('97.00')
+    expect(pumpSummaryLine(pump())).toBe('Hazratbal Filling Station: ₹7,36,229 paid, 3,050 L taken worth ₹2,94,081, ₹4,42,148 left (about 4,585 L at ₹96.42 a litre).')
+    expect(pumpSummaryLine(pump(), true)).toContain('Rs 4,42,148 left (about 4,585 L at Rs 96.42 a litre)')
+    expect(pumpSummaryLine(pump({ balance: -36229, balanceLitres: 0, warning: 'overdrawn' }))).toContain('₹36,229 owed to the pump.')
+  })
+
+  it('says what the advance means in days, and when to top it up or pay', () => {
+    expect(pumpStatusText(pump())).toBe('About 4,585 L of diesel paid for: about 44 days at the recent rate.')
+    expect(pumpStatusText(pump({ balanceLitres: 518, daysCovered: 3.6, warning: 'low' }))).toBe('About 518 L of diesel paid for: only 3.6 days at the recent rate. Top up the advance.')
+    expect(pumpStatusText(pump({ balance: -36229, warning: 'overdrawn' }))).toBe('More diesel taken than paid for: ₹36,229 owed to Hazratbal Filling Station. Pay before the next delivery.')
+    expect(pumpStatusText(pump({ daysCovered: null }))).toBe('About 4,585 L of diesel paid for.')
+    expect(pumpStatusText(pump({ supplier: { id: 'hfs', name: 'HFS', rate: null }, balanceLitres: null }))).toBe('Set the pump rate to see how much diesel the advance buys.')
+  })
+})
+
+describe('staff allowances', () => {
+  it('lists diesel given to a staff member for their own vehicle', () => {
+    expect(staffLine({ person: 'Rinku', litres: 30, fills: 3, cost: 2892.6, vehicles: ["Rinku's car"] }))
+      .toBe("Rinku: 30 L in 3 fills (₹2,893) for Rinku's car, a staff member's own vehicle.")
+    expect(staffLine({ person: 'Rinku', litres: 10, fills: 1, cost: null, vehicles: ["Rinku's car"] })).toBe("Rinku: 10 L in 1 fill for Rinku's car, a staff member's own vehicle.")
   })
 })

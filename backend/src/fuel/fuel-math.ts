@@ -21,10 +21,17 @@ export interface LedgerInput {
   createdAt?: Date | string
 }
 
+/**
+ * owned: the company's. hired: a hire firm's, named in ownerName. staff: a
+ * staff member's own vehicle (ownerName is the person), given diesel from the
+ * store as an allowance, such as an operator's car for the commute.
+ */
+export type Ownership = 'owned' | 'hired' | 'staff'
+
 export interface MachineInput {
   id: string
   name: string
-  ownership: 'owned' | 'hired'
+  ownership: Ownership
   ownerName?: string | null
   operator?: string | null
   fuelType: FuelKind
@@ -103,7 +110,7 @@ export function runLedger<T extends LedgerInput>(entries: T[], machines: Machine
 export interface MachineUse {
   machineId: string
   name: string
-  ownership: 'owned' | 'hired'
+  ownership: Ownership
   ownerName: string | null
   operator: string | null
   fuelType: FuelKind
@@ -137,6 +144,8 @@ export interface FuelSummary {
   totals: Record<FuelKind, { received: number; receivedAmount: number; issued: number; issuedCost: number; issuedPricedLitres: number; adjusted: number }>
   machines: MachineUse[]
   hiredOwners: { ownerName: string; litres: number; cost: number | null; machines: string[] }[]
+  /** Diesel given to staff for their own vehicles in the period, by person. Out of stock like any issue; not machine work. */
+  staff: { person: string; litres: number; fills: number; cost: number | null; vehicles: string[] }[]
   warnings: FuelWarning[]
   /**
    * How long the stock lasts at the recent rate of issue: litres issued per
@@ -209,12 +218,16 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
       const burnt = mine.slice(mine.indexOf(first), mine.indexOf(last)).reduce((s, r) => s + Math.abs(r.change), 0)
       if (span > 0 && burnt > 0) meterRate = round(burnt / span)
     }
-    for (let i = 1; i < readings.length; i++) {
+    // A staff member's car is not plant: its meter is not asked for, so its
+    // fills raise no meter warnings and it has no burn rate to check.
+    const allowance = m.ownership === 'staff'
+    if (allowance) meterRate = null
+    for (let i = 1; i < readings.length && !allowance; i++) {
       const prev = Number(readings[i - 1].entry.meterReading), cur = Number(readings[i].entry.meterReading)
       if (cur < prev) warnings.push({ kind: 'meter_backwards', machineId: m.id, name: m.name, date: readings[i].entry.date, reading: cur, previous: prev })
     }
     const fillsWithoutMeter = mine.length - readings.length
-    if (mine.length && fillsWithoutMeter === mine.length) unmetered.push({ machineId: m.id, name: m.name, fills: mine.length })
+    if (!allowance && mine.length && fillsWithoutMeter === mine.length) unmetered.push({ machineId: m.id, name: m.name, fills: mine.length })
     const allReadings = rows.filter(r => r.machineId === m.id && r.entry.entryType === 'issue' && num(r.entry.meterReading) !== null && r.entry.date <= to)
     used.push({
       machineId: m.id, name: m.name, ownership: m.ownership, ownerName: m.ownerName ?? null, operator: m.operator ?? null,
@@ -226,7 +239,7 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
       lastFillDate: mine.length ? mine[mine.length - 1].entry.date : null,
       meterRate,
       logbookUse: use,
-      logbookRate: meterRate === null && use && use > 0 && litres > 0 ? round(litres / use) : null,
+      logbookRate: !allowance && meterRate === null && use && use > 0 && litres > 0 ? round(litres / use) : null,
     })
   }
 
@@ -251,6 +264,18 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
     owners.set(key, o)
   }
 
+  const staff = new Map<string, FuelSummary['staff'][number]>()
+  for (const u of used) {
+    if (u.ownership !== 'staff' || !u.litres) continue
+    const key = u.ownerName?.trim() || u.operator?.trim() || 'Staff member not named'
+    const p = staff.get(key) ?? { person: key, litres: 0, fills: 0, cost: 0, vehicles: [] }
+    p.litres = round(p.litres + u.litres)
+    p.fills += u.fills
+    p.cost = p.cost === null || u.cost === null ? null : round(p.cost + u.cost)
+    p.vehicles.push(u.name)
+    staff.set(key, p)
+  }
+
   const cover = {} as FuelSummary['cover']
   for (const f of FUELS) {
     const ofFuel = rows.filter(r => r.entry.fuelType === f && r.entry.date <= today)
@@ -263,5 +288,5 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
     cover[f] = { dailyAverage, daysOfCover: dailyAverage ? round(Math.max(0, now) / dailyAverage, 1) : null, windowDays }
   }
 
-  return { stock, totals, machines: used, hiredOwners: [...owners.values()], warnings, cover }
+  return { stock, totals, machines: used, hiredOwners: [...owners.values()], staff: [...staff.values()], warnings, cover }
 }

@@ -12,6 +12,12 @@ class FuelMachine {
   final String id;
   final String name;
   final bool hired;
+
+  /// A staff member's own vehicle, given diesel as an allowance (Rinku's car).
+  /// Not plant: no meter is asked for.
+  final bool staff;
+
+  /// The hire firm, or for a staff vehicle the person it belongs to.
   final String? ownerName;
   final String? operator;
   final String meterUnit;
@@ -22,6 +28,7 @@ class FuelMachine {
     required this.id,
     required this.name,
     this.hired = false,
+    this.staff = false,
     this.ownerName,
     this.operator,
     this.meterUnit = 'hours',
@@ -31,15 +38,18 @@ class FuelMachine {
 
   bool get usesKm => meterUnit == 'km';
 
-  /// "Own · Rinku" or "Hired · Wani Infra".
+  /// "Own · Rinku", "Hired · Wani Infra" or "Staff allowance · Rinku".
   String get subtitle => hired
       ? 'Hired · ${ownerName ?? 'firm not named'}'
-      : (operator == null || operator!.isEmpty ? 'Own' : 'Own · $operator');
+      : staff
+          ? 'Staff allowance · ${ownerName ?? operator ?? 'not named'}'
+          : (operator == null || operator!.isEmpty ? 'Own' : 'Own · $operator');
 
   factory FuelMachine.fromJson(Map<String, dynamic> json) => FuelMachine(
         id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? 'Machine',
         hired: json['ownership'] == 'hired',
+        staff: json['ownership'] == 'staff',
         ownerName: json['ownerName'] as String?,
         operator: json['operator'] as String?,
         meterUnit: json['meterUnit'] as String? ?? 'hours',
@@ -105,6 +115,9 @@ class MachineUse {
   final String machineId;
   final String name;
   final bool hired;
+
+  /// A staff member's own vehicle: listed apart from the machines.
+  final bool staff;
   final String? ownerName;
   final double litres;
   final int fills;
@@ -116,6 +129,7 @@ class MachineUse {
     required this.machineId,
     required this.name,
     this.hired = false,
+    this.staff = false,
     this.ownerName,
     required this.litres,
     required this.fills,
@@ -133,6 +147,7 @@ class MachineUse {
       machineId: json['machineId'] as String? ?? '',
       name: json['name'] as String? ?? 'Machine',
       hired: json['ownership'] == 'hired',
+      staff: json['ownership'] == 'staff',
       ownerName: json['ownerName'] as String?,
       litres: jsonDouble(json['litres']) ?? 0,
       fills: fills,
@@ -149,6 +164,89 @@ class MachineUse {
   }
 }
 
+/// The advance held with the filling station, as the server works it out:
+/// payments in, diesel taken (purchases in the register and deliveries from
+/// before it), and what is left.
+class PumpSummary {
+  final String supplierName;
+  final double? rate;
+  final double paid;
+  final double taken;
+  final double litresTaken;
+  final double balance;
+  final int? balanceLitres;
+  final double? daysCovered;
+
+  /// 'overdrawn', 'low' or null.
+  final String? warning;
+  final String? lastPaymentDate;
+  final double? lastPaymentAmount;
+  final String? lastPaymentMode;
+  final String? lastPaymentReference;
+  final int payments;
+
+  const PumpSummary({
+    required this.supplierName,
+    this.rate,
+    required this.paid,
+    required this.taken,
+    required this.litresTaken,
+    required this.balance,
+    this.balanceLitres,
+    this.daysCovered,
+    this.warning,
+    this.lastPaymentDate,
+    this.lastPaymentAmount,
+    this.lastPaymentMode,
+    this.lastPaymentReference,
+    this.payments = 0,
+  });
+
+  /// The share of everything paid that is still unused, 0 to 1.
+  double get unused => paid > 0 ? (balance / paid).clamp(0.0, 1.0) : 0;
+
+  static PumpSummary? fromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final supplier = json['supplier'] as Map? ?? {};
+    final last = json['lastPayment'] as Map?;
+    return PumpSummary(
+      supplierName: supplier['name'] as String? ?? 'The pump',
+      rate: jsonDouble(supplier['rate']),
+      paid: jsonDouble(json['paid']) ?? 0,
+      taken: jsonDouble(json['taken']) ?? 0,
+      litresTaken: jsonDouble(json['litresTaken']) ?? 0,
+      balance: jsonDouble(json['balance']) ?? 0,
+      balanceLitres: (json['balanceLitres'] as num?)?.toInt(),
+      daysCovered: jsonDouble(json['daysCovered']),
+      warning: json['warning'] as String?,
+      lastPaymentDate: last?['date'] as String?,
+      lastPaymentAmount: jsonDouble(last?['amount']),
+      lastPaymentMode: last?['mode'] as String?,
+      lastPaymentReference: last?['reference'] as String?,
+      payments: [for (final l in (json['lines'] as List? ?? [])) if ((l as Map)['kind'] == 'payment') l].length,
+    );
+  }
+}
+
+/// "₹4,42,148", grouped the Indian way.
+String rupeesLabel(double v) {
+  final grouped = litresLabel(v.abs().roundToDouble()); // "4,42,148 L"
+  return '${v < 0 ? '−' : ''}₹${grouped.substring(0, grouped.length - 2)}';
+}
+
+/// What the advance means in days of diesel, or why it needs attention. Worded as the website words it.
+String pumpStatusText(PumpSummary pump) {
+  if (pump.warning == 'overdrawn') {
+    return 'More diesel taken than paid for: ${rupeesLabel(-pump.balance)} owed to ${pump.supplierName}. Pay before the next delivery.';
+  }
+  if (pump.balanceLitres == null) return 'Set the pump rate to see how much diesel the advance buys.';
+  final paidFor = 'About ${litresLabel(pump.balanceLitres!.toDouble())} of diesel paid for';
+  final days = pump.daysCovered;
+  if (days == null) return '$paidFor.';
+  if (pump.warning == 'low') return '$paidFor: only ${_plain(days)} days at the recent rate. Top up the advance.';
+  return '$paidFor: about ${days.floor()} days at the recent rate.';
+}
+
 class DieselState {
   final bool isLoading;
   final bool isSubmitting;
@@ -162,6 +260,9 @@ class DieselState {
 
   /// Diesel put into hired machines this month, by hire firm.
   final Map<String, double> hiredByFirm;
+
+  /// Diesel given to staff for their own vehicles this month, by person.
+  final Map<String, double> staffByPerson;
   final List<String> warnings;
 
   /// Litres issued per day recently (the last [coverWindowDays] days), and
@@ -172,6 +273,9 @@ class DieselState {
 
   /// The site's date as the server sees it (yyyy-MM-dd), for "runs out around".
   final String? today;
+
+  /// The advance with the usual pump; null until one is listed.
+  final PumpSummary? pump;
   final String? message;
   final String? error;
 
@@ -186,11 +290,13 @@ class DieselState {
     this.receivedThisMonth = 0,
     this.issuedThisMonth = 0,
     this.hiredByFirm = const {},
+    this.staffByPerson = const {},
     this.warnings = const [],
     this.dailyAverage,
     this.daysOfCover,
     this.coverWindowDays = 0,
     this.today,
+    this.pump,
     this.message,
     this.error,
   });
@@ -213,11 +319,13 @@ class DieselState {
     double? receivedThisMonth,
     double? issuedThisMonth,
     Map<String, double>? hiredByFirm,
+    Map<String, double>? staffByPerson,
     List<String>? warnings,
     double? dailyAverage,
     double? daysOfCover,
     int? coverWindowDays,
     String? today,
+    PumpSummary? pump,
     String? message,
     String? error,
   }) =>
@@ -232,11 +340,13 @@ class DieselState {
         receivedThisMonth: receivedThisMonth ?? this.receivedThisMonth,
         issuedThisMonth: issuedThisMonth ?? this.issuedThisMonth,
         hiredByFirm: hiredByFirm ?? this.hiredByFirm,
+        staffByPerson: staffByPerson ?? this.staffByPerson,
         warnings: warnings ?? this.warnings,
         dailyAverage: dailyAverage ?? this.dailyAverage,
         daysOfCover: daysOfCover ?? this.daysOfCover,
         coverWindowDays: coverWindowDays ?? this.coverWindowDays,
         today: today ?? this.today,
+        pump: pump ?? this.pump,
         message: message,
         error: error,
       );
@@ -352,11 +462,16 @@ DieselState parseRegister(Map<String, dynamic> data) {
         (o as Map)['ownerName'] as String? ?? 'Hire firm':
             jsonDouble(o['litres']) ?? 0,
     },
+    staffByPerson: {
+      for (final p in (summary['staff'] as List? ?? []))
+        (p as Map)['person'] as String? ?? 'Staff member': jsonDouble(p['litres']) ?? 0,
+    },
     warnings: describeWarnings(summary['warnings'] as List? ?? []),
     dailyAverage: jsonDouble(cover['dailyAverage']),
     daysOfCover: jsonDouble(cover['daysOfCover']),
     coverWindowDays: (cover['windowDays'] as num?)?.toInt() ?? 0,
     today: data['today'] as String?,
+    pump: PumpSummary.fromJson(data['pump'] as Map<String, dynamic>?),
   );
 }
 

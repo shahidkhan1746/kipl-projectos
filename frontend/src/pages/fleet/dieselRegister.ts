@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf'
-import type { FuelMachine, FuelRegister, FuelRow, FuelWarning, MachineUse } from '@/api/fuel.api'
+import type { FuelSummary, PumpAccount, PumpLine, FuelMachine, FuelRegister, FuelRow, FuelWarning, MachineUse } from '@/api/fuel.api'
 
 /** "2026-11" → the month's first day to its last, or to today if the month is still running. */
 export function monthRange(month: string, today: string) {
@@ -100,7 +100,7 @@ export const ENTRY_LABEL = { receipt: 'Purchased', issue: 'Issued', adjustment: 
 export function rowParty(r: FuelRow, machines: Map<string, FuelMachine>) {
   if (r.entryType === 'issue') {
     const m = r.machineId ? machines.get(r.machineId) : null
-    if (m) return m.ownership === 'hired' ? `${m.name} (${m.ownerName})` : m.name
+    if (m) return m.ownership === 'hired' ? `${m.name} (${m.ownerName})` : m.ownership === 'staff' ? `${m.name} (staff allowance)` : m.name
     return r.logbookMachine ? `${r.logbookMachine} (not on the machine list)` : 'Machine not named'
   }
   if (r.entryType === 'receipt') return [r.supplier, r.billNo && `Bill ${r.billNo}`].filter(Boolean).join(' · ') || 'Supplier not recorded'
@@ -220,8 +220,9 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
   }
   if (!reg.entries.length) { pdf.setFont('helvetica', 'normal'); pdf.setTextColor(MUTED); pdf.text('No diesel moved this month.', M + 1.5, y + 5); y += 8 }
 
-  // Per machine, and what went into hired machines.
-  const used = reg.summary.machines.filter(m => m.fills)
+  // Per machine, and what went into hired machines. Staff vehicles are not
+  // machines: they get their own line below.
+  const used = reg.summary.machines.filter(m => m.fills && m.ownership !== 'staff')
   if (used.length) {
     if (y + 12 + used.length * 5 > BOTTOM) { pdf.addPage(); header() }
     y += 7
@@ -238,6 +239,22 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
     for (const o of reg.summary.hiredOwners) {
       pdf.setFont('helvetica', 'bold'); pdf.text(`Into ${o.ownerName}'s machines: ${litres(o.litres)}${o.cost ? ` (${pdfRupees(o.cost)})` : ''}. Check against their bill.`, M, y + 1.5); y += 5
     }
+  }
+  if (reg.summary.staff.length) {
+    if (y + 10 + reg.summary.staff.length * 5 > BOTTOM) { pdf.addPage(); header() }
+    y += 4
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(NAVY); pdf.text('GIVEN TO STAFF', M, y); y += 4.5
+    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(BODY)
+    for (const p of reg.summary.staff) { pdf.text(staffLine(p, true), M, y); y += 4.5 }
+  }
+
+  // The advance with the pump, as it stands today.
+  if (reg.pump) {
+    if (y + 14 > BOTTOM) { pdf.addPage(); header() }
+    y += 4
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(NAVY); pdf.text('PUMP ACCOUNT', M, y); y += 4.5
+    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(BODY)
+    pdf.text(pumpSummaryLine(reg.pump, true), M, y); y += 4.5
   }
 
   // Signatures.
@@ -261,3 +278,43 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
 }
 
 export const registerFileName = (month: string, ext: 'pdf' | 'csv') => `KIPL-diesel-register-${month}.${ext}`
+
+// ─── The pump account ──────────────────────────────────────────────────────
+
+export const PUMP_KIND_LABEL: Record<PumpLine['kind'], string> = {
+  payment: 'Payment',
+  lift: 'Diesel, before the register',
+  purchase: 'Purchase',
+}
+
+/** Rupees per litre keeps its paise: "96.42". */
+export const perLitre = (rate: number) => rate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/** "Hazratbal Filling Station: ₹7,36,229 paid, 3,050 L taken worth ₹2,94,081, ₹4,42,148 left (about 4,585 L at ₹96.42 a litre)." */
+export function pumpSummaryLine(pump: PumpAccount, pdf = false) {
+  const money = pdf ? pdfRupees : rupees
+  const sign = pdf ? 'Rs ' : '₹'
+  const rate = pump.supplier.rate
+  const left = pump.balance < 0
+    ? `${money(-pump.balance)} owed to the pump`
+    : `${money(pump.balance)} left${pump.balanceLitres !== null && rate ? ` (about ${litres(pump.balanceLitres)} at ${sign}${perLitre(rate)} a litre)` : ''}`
+  return `${pump.supplier.name}: ${money(pump.paid)} paid, ${litres(pump.litresTaken)} taken worth ${money(pump.taken)}, ${left}.`
+}
+
+/** What the advance means in days of diesel, or why it needs attention. */
+export function pumpStatusText(pump: PumpAccount) {
+  if (pump.warning === 'overdrawn') return `More diesel taken than paid for: ${rupees(-pump.balance)} owed to ${pump.supplier.name}. Pay before the next delivery.`
+  if (pump.balanceLitres === null) return 'Set the pump rate to see how much diesel the advance buys.'
+  const litresText = `About ${litres(pump.balanceLitres)} of diesel paid for`
+  if (pump.daysCovered === null) return `${litresText}.`
+  if (pump.warning === 'low') return `${litresText}: only ${pump.daysCovered} days at the recent rate. Top up the advance.`
+  return `${litresText}: about ${Math.floor(pump.daysCovered)} days at the recent rate.`
+}
+
+// ─── Staff allowances ──────────────────────────────────────────────────────
+
+/** "Rinku: 30 L in 3 fills (₹2,893) for Rinku's car, his own vehicle." */
+export function staffLine(p: FuelSummary['staff'][number], pdf = false) {
+  const money = pdf ? pdfRupees : rupees
+  return `${p.person}: ${litres(p.litres)} in ${p.fills} fill${p.fills === 1 ? '' : 's'}${p.cost ? ` (${money(p.cost)})` : ''} for ${p.vehicles.join(', ')}, a staff member's own vehicle.`
+}
