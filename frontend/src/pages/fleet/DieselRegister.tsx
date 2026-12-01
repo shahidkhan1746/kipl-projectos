@@ -494,9 +494,18 @@ function VoidDialog({ row, projectId, onClose, onSaved }: { row: FuelRow; projec
 
 const BLANK_MACHINE = (projectId: string): FuelMachineWrite => ({ projectId, name: '', kind: '', ownership: 'owned', ownerName: '', operator: '', fuelType: 'diesel', meterUnit: 'hours', logbookNames: '', active: true })
 
+/** Road vehicles run on an odometer; plant (tractors included) on an hour meter. */
+const ROAD_VEHICLE = /\b(tippers?|dumpers?|trucks?|tankers?|cars?|jeeps?|pick-?ups?|bolero|bikes?|scooty|scooters?)\b/i
+
 function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: FuelMachine[]; projectId: string; onClose: () => void; onSaved: () => void }) {
-  const [editing, setEditing] = useState<{ id: string | null; values: FuelMachineWrite } | null>(null)
-  const set = <K extends keyof FuelMachineWrite>(k: K, v: FuelMachineWrite[K]) => setEditing(e => e && { ...e, values: { ...e.values, [k]: v } })
+  const [editing, setEditing] = useState<{ id: string | null; values: FuelMachineWrite; meterChosen?: boolean } | null>(null)
+  const set = <K extends keyof FuelMachineWrite>(k: K, v: FuelMachineWrite[K]) => setEditing(e => {
+    if (!e) return e
+    const values = { ...e.values, [k]: v }
+    // A new tipper, truck or car gets the odometer, unless the meter was picked by hand.
+    if (!e.id && !e.meterChosen && (k === 'name' || k === 'kind')) values.meterUnit = ROAD_VEHICLE.test(`${values.name} ${values.kind ?? ''}`) ? 'km' : 'hours'
+    return { ...e, values, meterChosen: e.meterChosen || k === 'meterUnit' }
+  })
   const mutation = useMutation({
     mutationFn: async () => {
       const v = editing!.values
@@ -524,7 +533,7 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
           {v!.ownership === 'staff' && <label>Staff member *<input value={v!.ownerName ?? ''} maxLength={160} onChange={e => set('ownerName', e.target.value)} placeholder="e.g. Rinku" /></label>}
           <label>Regular operator<input value={v!.operator ?? ''} maxLength={120} onChange={e => set('operator', e.target.value)} /></label>
           <label>Fuel<select value={v!.fuelType} onChange={e => set('fuelType', e.target.value as 'diesel' | 'petrol')}><option value="diesel">Diesel</option><option value="petrol">Petrol</option></select></label>
-          <label>Meter<select value={v!.meterUnit} onChange={e => set('meterUnit', e.target.value as 'hours' | 'km')}><option value="hours">Hour meter</option><option value="km">Odometer (km)</option></select></label>
+          <label>Meter<select value={v!.meterUnit} onChange={e => set('meterUnit', e.target.value as 'hours' | 'km')}><option value="hours">Hour meter (plant: L per hour)</option><option value="km">Odometer (vehicles: km per litre)</option></select></label>
         </div>
         <label>Names used in the Fleet logbook<input value={v!.logbookNames ?? ''} maxLength={300} onChange={e => set('logbookNames', e.target.value)} placeholder="e.g. PC210, Poclain" /><small>Comma-separated. Diesel entered in the logbook under any of these names is put against this machine.</small></label>
         {editing.id && <label className="dz-check"><input type="checkbox" checked={!v!.active} onChange={e => set('active', !e.target.checked)} />No longer on site (kept for its history)</label>}

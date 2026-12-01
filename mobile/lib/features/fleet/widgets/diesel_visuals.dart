@@ -752,8 +752,8 @@ class MachineUseCard extends StatelessWidget {
         use.hired ? const Color(0xFFF43F5E) : const Color(0xFF06B6D4);
     final share =
         totalIssued > 0 ? (use.litres / totalIssued).clamp(0.0, 1.0) : 0.0;
-    final burn = use.rate != null
-        ? '${use.rate} L/${use.unit} · ${use.rateBasis}'
+    final burn = use.rateLabel != null
+        ? '${use.rateLabel} · ${use.rateBasis}'
         : use.rateBasis.isEmpty
             ? (use.hired ? 'Hired · ${use.ownerName}' : 'Own')
             : 'Burn not known: ${use.rateBasis}';

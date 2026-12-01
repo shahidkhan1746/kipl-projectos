@@ -85,12 +85,25 @@ export function dailySeries(reg: Pick<FuelRegister, 'from' | 'to' | 'entries' | 
 }
 
 /** Litres per hour (or per km), and where the number came from. */
-export function burnRate(m: Pick<MachineUse, 'meterRate' | 'logbookRate' | 'logbookUse' | 'litres' | 'meterUnit' | 'fills'>) {
-  const unit = m.meterUnit === 'km' ? 'km' : 'hr'
+/**
+ * How much diesel a machine uses, and where the figure came from. Plant is
+ * read in litres per hour; vehicles on an odometer (tippers, cars) in km per
+ * litre, their mileage, the way a driver reads it.
+ */
+export function burnRate(m: Pick<MachineUse, 'meterRate' | 'logbookRate' | 'logbookUse' | 'litres' | 'meterUnit' | 'fills'> & Partial<Pick<MachineUse, 'kmPerLitre' | 'logbookKmPerLitre' | 'fillsWithoutMeter'>>) {
+  // Readings were taken, but one is not enough: it takes two fills to measure between.
+  const oneReading = m.fillsWithoutMeter !== undefined && m.fills - m.fillsWithoutMeter === 1
+  if (m.meterUnit === 'km') {
+    if (m.kmPerLitre != null) return { value: `${m.kmPerLitre} km/L`, basis: 'Mileage from the odometer at each fill' }
+    if (m.logbookKmPerLitre != null) return { value: `${m.logbookKmPerLitre} km/L`, basis: `${m.logbookUse} km logged on ${m.litres} L. Only right if every trip is in the logbook` }
+    if (!m.fills) return { value: '—', basis: 'No diesel this month' }
+    return { value: 'Not known', basis: oneReading ? 'One odometer reading this month: the next fill with a reading gives the mileage' : 'Record the odometer at each fill' }
+  }
+  const unit = 'hr'
   if (m.meterRate !== null) return { value: `${m.meterRate} L/${unit}`, basis: 'From meter readings at each fill' }
-  if (m.logbookRate !== null) return { value: `${m.logbookRate} L/${unit}`, basis: `${m.litres} L over ${m.logbookUse} logged ${unit === 'hr' ? 'hours' : 'km'}. Only right if every working day is in the logbook` }
+  if (m.logbookRate !== null) return { value: `${m.logbookRate} L/${unit}`, basis: `${m.litres} L over ${m.logbookUse} logged hours. Only right if every working day is in the logbook` }
   if (!m.fills) return { value: '—', basis: 'No diesel this month' }
-  return { value: 'Not known', basis: m.meterUnit === 'km' ? 'Record the odometer at each fill' : 'Record the hour meter at each fill' }
+  return { value: 'Not known', basis: oneReading ? 'One hour meter reading this month: the next fill with a reading gives the burn' : 'Record the hour meter at each fill' }
 }
 
 /** A receipt is diesel the site bought: it is shown as a purchase everywhere a person reads it. */

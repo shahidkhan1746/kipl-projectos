@@ -112,6 +112,29 @@ describe('summary for a period', () => {
     expect(s.hiredOwners).toEqual([])
   })
 
+  it('gives a tipper its mileage in km per litre from the odometer, and plant its litres per hour', () => {
+    const fleet: MachineInput[] = [...machines, { id: 'tipper', name: 'Tipper', ownership: 'owned', fuelType: 'diesel', meterUnit: 'km', logbookNames: 'Tipper' }]
+    const rows = runLedger([
+      e('receipt', '2026-11-01', 1000),
+      // 70 L takes it from 41,200 km to 41,445 km: 245 km on 70 L is 3.5 km/L.
+      e('issue', '2026-11-02', 70, { machineId: 'tipper', meterReading: 41200 }),
+      e('issue', '2026-11-06', 60, { machineId: 'tipper', meterReading: 41445 }),
+      e('issue', '2026-11-02', 200, { machineId: 'pc210', meterReading: 100 }),
+      e('issue', '2026-11-05', 200, { machineId: 'pc210', meterReading: 116 }),
+    ], fleet)
+    const s = summarise(rows, fleet, '2026-11-01', '2026-11-30', new Map([['tipper', 980]]))
+    const tipper = s.machines.find(m => m.machineId === 'tipper')!
+    // Worked from the raw figures: the rounded 0.29 L/km would have read as 3.45.
+    expect([tipper.kmPerLitre, tipper.meterRate]).toEqual([3.5, 0.29])
+    expect(tipper.logbookKmPerLitre).toBeNull()
+    const pc = s.machines.find(m => m.machineId === 'pc210')!
+    expect([pc.meterRate, pc.kmPerLitre, pc.logbookKmPerLitre]).toEqual([12.5, null, null])
+    // With no odometer readings, the logbook's km give it: 980 km on 130 L.
+    const noReadings = runLedger([e('receipt', '2026-11-01', 500), e('issue', '2026-11-02', 70, { machineId: 'tipper' }), e('issue', '2026-11-06', 60, { machineId: 'tipper' })], fleet)
+    const t2 = summarise(noReadings, fleet, '2026-11-01', '2026-11-30', new Map([['tipper', 980]])).machines.find(m => m.machineId === 'tipper')!
+    expect([t2.kmPerLitre, t2.logbookKmPerLitre]).toEqual([null, 7.54])
+  })
+
   it('works out litres per hour from meter readings at each fill', () => {
     const rows = runLedger([
       e('receipt', '2026-11-01', 1000),

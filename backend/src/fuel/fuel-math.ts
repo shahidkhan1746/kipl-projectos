@@ -127,6 +127,13 @@ export interface MachineUse {
   logbookUse: number | null
   /** Litres per hour (or per km) from the logbook's hours, when the meter readings cannot give one. */
   logbookRate: number | null
+  /**
+   * Vehicles on an odometer (tippers, cars): mileage in km per litre, the way
+   * a driver reads it, from the odometer at each fill. Null for plant.
+   */
+  kmPerLitre: number | null
+  /** The same from the logbook's km, when the odometer readings cannot give it. */
+  logbookKmPerLitre: number | null
 }
 
 export type FuelWarning =
@@ -212,16 +219,21 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
     // Fill to fill: the fuel put in from the first reading up to (not including)
     // the last fill burns over the hours between those two readings.
     let meterRate: number | null = null
+    let kmPerLitre: number | null = null
     if (readings.length >= 2) {
       const first = readings[0], last = readings[readings.length - 1]
       const span = Number(last.entry.meterReading) - Number(first.entry.meterReading)
       const burnt = mine.slice(mine.indexOf(first), mine.indexOf(last)).reduce((s, r) => s + Math.abs(r.change), 0)
-      if (span > 0 && burnt > 0) meterRate = round(burnt / span)
+      if (span > 0 && burnt > 0) {
+        meterRate = round(burnt / span)
+        // Worked from the raw figures, not the rounded rate: 0.29 L/km would read as 3.45 km/L, not 3.5.
+        if (m.meterUnit === 'km') kmPerLitre = round(span / burnt)
+      }
     }
     // A staff member's car is not plant: its meter is not asked for, so its
     // fills raise no meter warnings and it has no burn rate to check.
     const allowance = m.ownership === 'staff'
-    if (allowance) meterRate = null
+    if (allowance) { meterRate = null; kmPerLitre = null }
     for (let i = 1; i < readings.length && !allowance; i++) {
       const prev = Number(readings[i - 1].entry.meterReading), cur = Number(readings[i].entry.meterReading)
       if (cur < prev) warnings.push({ kind: 'meter_backwards', machineId: m.id, name: m.name, date: readings[i].entry.date, reading: cur, previous: prev })
@@ -240,6 +252,8 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
       meterRate,
       logbookUse: use,
       logbookRate: !allowance && meterRate === null && use && use > 0 && litres > 0 ? round(litres / use) : null,
+      kmPerLitre,
+      logbookKmPerLitre: !allowance && m.meterUnit === 'km' && meterRate === null && use && use > 0 && litres > 0 ? round(use / litres) : null,
     })
   }
 

@@ -138,11 +138,18 @@ class MachineUse {
     this.unit = 'hr',
   });
 
+  /// "6.4 L/hr" for plant; "3.5 km/L" for a vehicle on an odometer, its mileage.
+  String? get rateLabel => rate == null ? null : unit == 'km' ? '$rate km/L' : '$rate L/$unit';
+
+  /// Plant is read in litres per hour; vehicles on an odometer (tippers,
+  /// cars) in km per litre, the way a driver reads mileage.
   factory MachineUse.fromJson(Map<String, dynamic> json) {
-    final meter = jsonDouble(json['meterRate']);
-    final logbook = jsonDouble(json['logbookRate']);
-    final fills = (json['fills'] as num?)?.toInt() ?? 0;
     final km = json['meterUnit'] == 'km';
+    final meter = jsonDouble(json[km ? 'kmPerLitre' : 'meterRate']);
+    final logbook = jsonDouble(json[km ? 'logbookKmPerLitre' : 'logbookRate']);
+    final fills = (json['fills'] as num?)?.toInt() ?? 0;
+    // Readings were taken, but one is not enough: it takes two fills to measure between.
+    final oneReading = fills - ((json['fillsWithoutMeter'] as num?)?.toInt() ?? fills) == 1;
     return MachineUse(
       machineId: json['machineId'] as String? ?? '',
       name: json['name'] as String? ?? 'Machine',
@@ -154,11 +161,13 @@ class MachineUse {
       rate: meter ?? logbook,
       unit: km ? 'km' : 'hr',
       rateBasis: meter != null
-          ? 'from meter readings'
+          ? (km ? 'mileage from the odometer' : 'from meter readings')
           : logbook != null
               ? 'from logbook ${km ? 'km' : 'hours'}, if every day is logged'
               : fills > 0
-                  ? 'record the ${km ? 'odometer' : 'hour meter'} at each fill'
+                  ? (oneReading
+                      ? 'one ${km ? 'odometer' : 'hour meter'} reading so far; the next gives the ${km ? 'mileage' : 'burn'}'
+                      : 'record the ${km ? 'odometer' : 'hour meter'} at each fill')
                   : '',
     );
   }

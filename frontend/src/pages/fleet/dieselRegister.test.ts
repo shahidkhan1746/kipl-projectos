@@ -26,7 +26,7 @@ const register = (entries: FuelRow[]): FuelRegister => ({
   summary: {
     stock: { diesel: { opening: 0, closing: 300, now: 300 }, petrol: { opening: 0, closing: 0, now: 0 } },
     totals: { diesel: { received: 1000, receivedAmount: 0, issued: 720, issuedCost: 0, issuedPricedLitres: 0, adjusted: 20 }, petrol: { received: 0, receivedAmount: 0, issued: 0, issuedCost: 0, issuedPricedLitres: 0, adjusted: 0 } },
-    machines: [{ machineId: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', ownerName: null, operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', litres: 400, cost: null, fills: 2, fillsWithoutMeter: 2, lastMeter: null, lastFillDate: '2026-11-22', meterRate: null, logbookUse: null, logbookRate: null }],
+    machines: [{ machineId: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', ownerName: null, operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', litres: 400, cost: null, fills: 2, fillsWithoutMeter: 2, lastMeter: null, lastFillDate: '2026-11-22', meterRate: null, logbookUse: null, logbookRate: null, kmPerLitre: null, logbookKmPerLitre: null }],
     hiredOwners: [{ ownerName: 'Wani Infra', litres: 250, cost: null, machines: ['Sany excavator', 'Road roller'] }],
     staff: [{ person: 'Rinku', litres: 20, fills: 2, cost: 1928.4, vehicles: ["Rinku's car"] }],
     warnings: [],
@@ -56,6 +56,13 @@ describe('register text', () => {
     expect(burnRate({ meterRate: 11.67, logbookRate: null, logbookUse: null, litres: 350, meterUnit: 'hours', fills: 3 })).toEqual({ value: '11.67 L/hr', basis: 'From meter readings at each fill' })
     expect(burnRate({ meterRate: null, logbookRate: 12.5, logbookUse: 32, litres: 400, meterUnit: 'hours', fills: 2 }).basis).toBe('400 L over 32 logged hours. Only right if every working day is in the logbook')
     expect(burnRate({ meterRate: null, logbookRate: null, logbookUse: null, litres: 400, meterUnit: 'hours', fills: 2 })).toEqual({ value: 'Not known', basis: 'Record the hour meter at each fill' })
+    // A tipper reads in km per litre, its mileage, never litres per hour.
+    expect(burnRate({ meterRate: 0.29, kmPerLitre: 3.5, logbookRate: null, logbookKmPerLitre: null, logbookUse: null, litres: 130, meterUnit: 'km', fills: 2 })).toEqual({ value: '3.5 km/L', basis: 'Mileage from the odometer at each fill' })
+    expect(burnRate({ meterRate: null, kmPerLitre: null, logbookRate: 0.13, logbookKmPerLitre: 7.54, logbookUse: 980, litres: 130, meterUnit: 'km', fills: 2 })).toEqual({ value: '7.54 km/L', basis: '980 km logged on 130 L. Only right if every trip is in the logbook' })
+    expect(burnRate({ meterRate: null, kmPerLitre: null, logbookRate: null, logbookKmPerLitre: null, logbookUse: null, litres: 70, meterUnit: 'km', fills: 1 })).toEqual({ value: 'Not known', basis: 'Record the odometer at each fill' })
+    // One reading taken: say a second is needed, not that the reading was missed.
+    expect(burnRate({ meterRate: null, kmPerLitre: null, logbookRate: null, logbookKmPerLitre: null, logbookUse: null, litres: 60, meterUnit: 'km', fills: 1, fillsWithoutMeter: 0 }).basis).toBe('One odometer reading this month: the next fill with a reading gives the mileage')
+    expect(burnRate({ meterRate: null, logbookRate: null, logbookUse: null, litres: 200, meterUnit: 'hours', fills: 2, fillsWithoutMeter: 1 }).basis).toBe('One hour meter reading this month: the next fill with a reading gives the burn')
   })
 
   it('explains each warning in words', () => {
