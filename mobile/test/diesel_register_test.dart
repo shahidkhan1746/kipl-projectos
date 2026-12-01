@@ -89,6 +89,14 @@ void main() {
       final none = MachineUse.fromJson({'machineId': 'p', 'name': 'PC210', 'litres': 400, 'fills': 2, 'meterUnit': 'hours'});
       expect(none.rate, isNull);
       expect(none.rateBasis, 'record the hour meter at each fill');
+      // A tipper reads in km per litre, its mileage, never litres per hour.
+      final tipper = MachineUse.fromJson({'machineId': 't', 'name': 'Tipper', 'litres': 130, 'fills': 2, 'meterRate': 0.29, 'kmPerLitre': 3.5, 'meterUnit': 'km'});
+      expect([tipper.rate, tipper.rateLabel, tipper.rateBasis], [3.5, '3.5 km/L', 'mileage from the odometer']);
+      final logged = MachineUse.fromJson({'machineId': 't', 'name': 'Tipper', 'litres': 130, 'fills': 2, 'logbookRate': 0.13, 'logbookKmPerLitre': 7.54, 'meterUnit': 'km'});
+      expect([logged.rateLabel, logged.rateBasis], ['7.54 km/L', 'from logbook km, if every day is logged']);
+      expect(meter.rateLabel, '6.4 L/hr');
+      final once = MachineUse.fromJson({'machineId': 't', 'name': 'Tipper', 'litres': 60, 'fills': 1, 'fillsWithoutMeter': 0, 'meterUnit': 'km'});
+      expect([once.rateLabel, once.rateBasis], [null, 'one odometer reading so far; the next gives the mileage']);
     });
 
     test('register lines parse the API, including decimals sent as text', () {

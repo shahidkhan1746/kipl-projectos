@@ -64,6 +64,8 @@ export interface MachineUse {
   litres: number; cost: number | null; fills: number; fillsWithoutMeter: number
   lastMeter: number | null; lastFillDate: string | null
   meterRate: number | null; logbookUse: number | null; logbookRate: number | null
+  /** Odometer vehicles: mileage in km per litre, from the odometer at fills or else the logbook's km. Null for plant. */
+  kmPerLitre: number | null; logbookKmPerLitre: number | null
 }
 
 export type FuelWarning =

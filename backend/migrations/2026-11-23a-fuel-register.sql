@@ -51,9 +51,11 @@ CREATE INDEX IF NOT EXISTS idx_fuel_entries_fleet_log ON fuel_entries(fleet_log_
 
 DO $$
 BEGIN
+  -- 'staff' (a staff member's own vehicle) came later, in 2026-11-30; it is
+  -- listed here too, so a database that loses this rule gets it back whole.
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fuel_machines_values_check') THEN
     ALTER TABLE fuel_machines ADD CONSTRAINT fuel_machines_values_check CHECK (
-      ownership IN ('owned', 'hired') AND fuel_type IN ('diesel', 'petrol') AND meter_unit IN ('hours', 'km')
+      ownership IN ('owned', 'hired', 'staff') AND fuel_type IN ('diesel', 'petrol') AND meter_unit IN ('hours', 'km')
       AND (ownership = 'owned' OR NULLIF(TRIM(owner_name), '') IS NOT NULL));
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fuel_entries_values_check') THEN
