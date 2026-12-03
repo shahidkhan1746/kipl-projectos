@@ -5,7 +5,7 @@ Replaces the site's `Diesel_Log.xlsx`. On the web it is **Fleet & Plant Log → 
 ## What it records
 
 - **Issue:** diesel put into a machine. The machine is picked from a list, the operator is filled in from the machine and can be changed, and the hour meter (or odometer) at the fill is asked for every time. "Meter not read" is allowed only with a reason.
-- **Purchase:** diesel bought, from a pump or a supplier, with the rate or the bill amount (either one works out the other), the pump or supplier, and the bill number.
+- **Purchase:** diesel bought, from a pump or a supplier, with the rate or the bill amount (either one works out the other), the pump or supplier, and, optionally, the bill or receipt number. The site does not enter bill numbers for now; see "Two in a day" for what that means for two same-size purchases on one day.
 - **Stock check (web):** an adjustment up or down, with a reason. Used for the opening stock and for dip checks.
 - Entries are never deleted. Managers void them with a reason, and voided entries stay listed under the month.
 
@@ -43,7 +43,7 @@ Record each fill in one place only. If the same fill is recorded both ways, the 
 Each fill and each purchase is its own entry, as many as there are in a day; there is no "morning" or "evening" entry, and no time to enter.
 
 - **Two fills of one machine** (the DG set, morning and evening): record the meter at each. The register puts them in meter order, whatever order they were typed in, so the meter never seems to run backwards and the burn is measured between the right readings. Two fills of the same size with different readings are two fills, not a duplicate; with no reading, or the same reading, the register asks.
-- **Two purchases** (600 L twice in a day): enter each with its own bill or receipt number. Different bill numbers are two purchases. The same bill number twice, or the same quantity on the same day without bill numbers, is flagged as a possible duplicate, since it would also be charged to the pump advance twice.
+- **Two purchases** (600 L twice in a day): enter each as its own purchase. With bill or receipt numbers, different numbers are two purchases, and the same number twice for one supplier is flagged. Without them (the site does not enter them for now), a second purchase of the same quantity on the same day saves with a note: if it is a second load there is nothing to do; if it is the same purchase entered twice, void one, since it would also be charged to the pump advance twice.
 
 ## Staff allowances
 
