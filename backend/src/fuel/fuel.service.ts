@@ -227,7 +227,9 @@ export class FuelService {
       if (sameBill) {
         warnings.push({ kind: 'possible_duplicate', message: `Bill ${saved.billNo!.trim()} is already entered, on ${sameBill.date}. If it is the same purchase, void one of them.` })
       } else if (sameLoad) {
-        warnings.push({ kind: 'possible_duplicate', message: `A purchase of ${litresText(Number(saved.litres))} on ${saved.date} is already recorded. If it is the same one, void one of them. If it is a second load, enter each one's bill number so the two can be told apart.` })
+        // The site does not enter bill numbers for now, so a second load the
+        // same size is the usual reason for this: say that first.
+        warnings.push({ kind: 'possible_duplicate', message: `A purchase of ${litresText(Number(saved.litres))} on ${saved.date} is already recorded. If this is a second load, nothing to do. If it is the same purchase entered twice, void one of them.` })
       }
     }
     if (saved.entryType === 'issue' && saved.machineId) {

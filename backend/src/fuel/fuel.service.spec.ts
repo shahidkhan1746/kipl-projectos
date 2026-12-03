@@ -163,7 +163,7 @@ describe('FuelService two entries in a day', () => {
     const sameBill = await service.createEntry(receipt({ date: '2026-12-01', litres: 500, billNo: ' 4801 ' }), user)
     expect(sameBill.warnings.map(w => w.message)).toEqual(['Bill 4801 is already entered, on 2026-12-02. If it is the same purchase, void one of them.'])
     const noBill = await service.createEntry(receipt({}), user)
-    expect(noBill.warnings.find(w => w.kind === 'possible_duplicate')!.message).toContain("enter each one's bill number")
+    expect(noBill.warnings.find(w => w.kind === 'possible_duplicate')!.message).toBe('A purchase of 600 L on 2026-12-02 is already recorded. If this is a second load, nothing to do. If it is the same purchase entered twice, void one of them.')
   })
 
   it('flags two same-size purchases in a day when neither has a bill number', async () => {

@@ -43,7 +43,7 @@ Record each fill in one place only. If the same fill is recorded both ways, the 
 Each fill and each purchase is its own entry, as many as there are in a day; there is no "morning" or "evening" entry, and no time to enter.
 
 - **Two fills of one machine** (the DG set, morning and evening): record the meter at each. The register puts them in meter order, whatever order they were typed in, so the meter never seems to run backwards and the burn is measured between the right readings. Two fills of the same size with different readings are two fills, not a duplicate; with no reading, or the same reading, the register asks.
-- **Two purchases** (600 L twice in a day): enter each with its own bill or receipt number. Different bill numbers are two purchases. The same bill number twice, or the same quantity on the same day without bill numbers, is flagged as a possible duplicate, since it would also be charged to the pump advance twice.
+- **Two purchases** (600 L twice in a day): enter each as its own purchase. With bill or receipt numbers, different numbers are two purchases, and the same number twice for one supplier is flagged. Without them (the site does not enter them for now), a second purchase of the same quantity on the same day saves with a note: if it is a second load there is nothing to do; if it is the same purchase entered twice, void one, since it would also be charged to the pump advance twice.
 
 ## Staff allowances
 
