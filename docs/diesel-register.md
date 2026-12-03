@@ -5,7 +5,7 @@ Replaces the site's `Diesel_Log.xlsx`. On the web it is **Fleet & Plant Log → 
 ## What it records
 
 - **Issue:** diesel put into a machine. The machine is picked from a list, the operator is filled in from the machine and can be changed, and the hour meter (or odometer) at the fill is asked for every time. "Meter not read" is allowed only with a reason.
-- **Purchase:** diesel bought, from a pump or a supplier, with the rate or the bill amount (either one works out the other), the pump or supplier, and the bill number.
+- **Purchase:** diesel bought, from a pump or a supplier, with the rate or the bill amount (either one works out the other), the pump or supplier, and, optionally, the bill or receipt number. The site does not enter bill numbers for now; see "Two in a day" for what that means for two same-size purchases on one day.
 - **Stock check (web):** an adjustment up or down, with a reason. Used for the opening stock and for dip checks.
 - Entries are never deleted. Managers void them with a reason, and voided entries stay listed under the month.
 
