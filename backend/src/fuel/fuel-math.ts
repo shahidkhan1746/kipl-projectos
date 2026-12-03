@@ -61,11 +61,27 @@ const round = (v: number, places = 2) => Math.round(v * 10 ** places) / 10 ** pl
 const ORDER: Record<EntryKind, number> = { adjustment: 0, receipt: 1, issue: 2 }
 
 export function sortEntries<T extends LedgerInput>(entries: T[]): T[] {
-  return [...entries].sort((a, b) =>
+  const sorted = [...entries].sort((a, b) =>
     a.date.localeCompare(b.date)
     || ORDER[a.entryType] - ORDER[b.entryType]
     || new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime()
     || a.id.localeCompare(b.id))
+  // Two fills of one machine on the same day (the DG set, morning and evening):
+  // the meter says which came first, whatever order they were typed in. Typed
+  // evening-first, the meter would seem to run backwards and the burn would be
+  // measured the wrong way round. Only those fills swap places; nothing else moves.
+  const sameDay = new Map<string, number[]>()
+  sorted.forEach((e, i) => {
+    if (e.entryType !== 'issue' || !e.machineId || num(e.meterReading) === null) return
+    const key = `${e.date}|${e.machineId}`
+    sameDay.set(key, [...(sameDay.get(key) ?? []), i])
+  })
+  for (const at of sameDay.values()) {
+    if (at.length < 2) continue
+    const byMeter = at.map(i => sorted[i]).sort((a, b) => num(a.meterReading)! - num(b.meterReading)!)
+    at.forEach((i, k) => { sorted[i] = byMeter[k] })
+  }
+  return sorted
 }
 
 export function signedLitres(e: Pick<LedgerInput, 'entryType' | 'litres'>) {

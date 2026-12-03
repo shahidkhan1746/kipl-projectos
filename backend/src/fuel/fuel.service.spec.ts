@@ -103,9 +103,14 @@ describe('FuelService entries', () => {
   it('saves but warns when stock goes below zero, a fill looks entered twice, or the meter goes backwards', async () => {
     const { service } = setup()
     await service.createEntry(issue({ litres: 10, meterReading: 7000 }), user)
-    const { warnings } = await service.createEntry(issue({ litres: 10, meterReading: 6990 }), user)
-    expect(warnings.map(w => w.kind).sort()).toEqual(['meter_backwards', 'possible_duplicate'])
-    const more = await service.createEntry(issue({ litres: 50, date: '2026-11-23' }), user)
+    // The next day, a lower reading than the day before.
+    const back = await service.createEntry(issue({ litres: 5, date: '2026-11-23', meterReading: 6990 }), user)
+    expect(back.warnings.map(w => w.kind)).toEqual(['meter_backwards'])
+    // The same fill, at the same reading, entered again.
+    const again = await service.createEntry(issue({ litres: 10, meterReading: 7000 }), user)
+    expect(again.warnings.map(w => w.kind)).toContain('possible_duplicate')
+    const { service: other } = setup()
+    const more = await other.createEntry(issue({ litres: 70, date: '2026-11-23' }), user)
     expect(more.warnings[0]).toMatchObject({ kind: 'negative_stock' })
     expect(more.warnings[0].message).toContain('-50 L')
   })
@@ -122,6 +127,43 @@ describe('FuelService entries', () => {
     const { service, projects } = setup()
     projects.allowedProjectIds.mockResolvedValueOnce(['another-project'] as any)
     await expect(service.register({ projectId: PROJECT }, user)).rejects.toThrow('Not assigned')
+  })
+})
+
+describe('FuelService two entries in a day', () => {
+  const receipt = (over: any = {}) => ({ projectId: PROJECT, entryType: 'receipt', date: '2026-12-02', litres: 600, ...over } as any)
+
+  it('takes two fills of the generator in a day as two fills when their meter readings differ', async () => {
+    const { service } = setup()
+    await service.createEntry(receipt({ date: '2026-12-01', billNo: '4800' }), user)
+    await service.createEntry(issue({ date: '2026-12-02', litres: 40, meterReading: 1200 }), user)
+    const second = await service.createEntry(issue({ date: '2026-12-02', litres: 40, meterReading: 1212 }), user)
+    expect(second.warnings).toEqual([])
+    // Typed in the wrong order: still not a meter going backwards.
+    const { service: s2 } = setup()
+    await s2.createEntry(receipt({ date: '2026-12-01', billNo: '4800' }), user)
+    await s2.createEntry(issue({ date: '2026-12-02', litres: 40, meterReading: 1212 }), user)
+    expect((await s2.createEntry(issue({ date: '2026-12-02', litres: 40, meterReading: 1200 }), user)).warnings).toEqual([])
+  })
+
+  it('still asks about a same-size fill with no reading, or the same reading', async () => {
+    const { service } = setup()
+    await service.createEntry(receipt({ date: '2026-12-01', billNo: '4800' }), user)
+    await service.createEntry(issue({ date: '2026-12-02', litres: 40, meterReading: 1200 }), user)
+    const again = await service.createEntry(issue({ date: '2026-12-02', litres: 40, meterReading: 1200 }), user)
+    expect(again.warnings.map(w => w.kind)).toContain('possible_duplicate')
+    const noReading = await service.createEntry(issue({ date: '2026-12-02', litres: 40 }), user)
+    expect(noReading.warnings.find(w => w.kind === 'possible_duplicate')!.message).toContain('record the meter at each')
+  })
+
+  it('takes two 600 L purchases in a day with their own bill numbers, and flags the same one entered twice', async () => {
+    const { service } = setup()
+    expect((await service.createEntry(receipt({ billNo: '4801' }), user)).warnings).toEqual([])
+    expect((await service.createEntry(receipt({ billNo: '4802' }), user)).warnings).toEqual([])
+    const sameBill = await service.createEntry(receipt({ date: '2026-12-01', litres: 500, billNo: ' 4801 ' }), user)
+    expect(sameBill.warnings.map(w => w.message)).toEqual(['Bill 4801 is already entered, on 2026-12-02. If it is the same purchase, void one of them.'])
+    const noBill = await service.createEntry(receipt({}), user)
+    expect(noBill.warnings.find(w => w.kind === 'possible_duplicate')!.message).toContain("enter each one's bill number")
   })
 })
 

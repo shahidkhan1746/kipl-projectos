@@ -207,9 +207,28 @@ export class FuelService {
     if (negative) {
       warnings.push({ kind: 'negative_stock', message: `${saved.fuelType === 'petrol' ? 'Petrol' : 'Diesel'} stock goes to ${litresText(negative.balance)} on ${negative.entry.date}. A purchase may not have been entered, or an issue is wrong.` })
     }
+    if (saved.entryType === 'receipt') {
+      // Two loads in a day are normal (600 L morning and evening); the same
+      // load entered twice is not, and would be charged to the pump advance
+      // twice. The bill number tells them apart.
+      const bill = normaliseName(saved.billNo)
+      const others = rows.filter(r => r.entry.id !== saved.id && r.entry.entryType === 'receipt')
+      const sameBill = bill ? others.find(r => normaliseName((r.entry as FuelEntry).billNo) === bill) : undefined
+      const sameLoad = others.find(r => r.entry.date === saved.date && Number(r.entry.litres) === Number(saved.litres)
+        && (!bill || !normaliseName((r.entry as FuelEntry).billNo)))
+      if (sameBill) {
+        warnings.push({ kind: 'possible_duplicate', message: `Bill ${saved.billNo} is already entered, on ${sameBill.entry.date}. If it is the same purchase, void one of them.` })
+      } else if (sameLoad) {
+        warnings.push({ kind: 'possible_duplicate', message: `A purchase of ${litresText(Number(saved.litres))} on ${saved.date} is already recorded. If it is the same one, void one of them. If it is a second load, enter each one's bill number so the two can be told apart.` })
+      }
+    }
     if (saved.entryType === 'issue' && saved.machineId) {
-      const same = rows.filter(r => r.entry.id !== saved.id && r.entry.entryType === 'issue' && r.machineId === saved.machineId && r.entry.date === saved.date && Number(r.entry.litres) === Number(saved.litres))
-      if (same.length) warnings.push({ kind: 'possible_duplicate', message: `${litresText(Number(saved.litres))} for this machine is already recorded on ${saved.date}${same.some(r => r.entry.fleetLogId) ? ' through the Fleet logbook' : ''}. If it is the same fill, void one of them.` })
+      // Two fills the same size on one day are often one fill entered twice;
+      // but with two different meter readings they are plainly two fills.
+      const reading0 = n(saved.meterReading)
+      const same = rows.filter(r => r.entry.id !== saved.id && r.entry.entryType === 'issue' && r.machineId === saved.machineId && r.entry.date === saved.date && Number(r.entry.litres) === Number(saved.litres)
+        && !(reading0 !== null && n(r.entry.meterReading) !== null && n(r.entry.meterReading) !== reading0))
+      if (same.length) warnings.push({ kind: 'possible_duplicate', message: `${litresText(Number(saved.litres))} for this machine is already recorded on ${saved.date}${same.some(r => r.entry.fleetLogId) ? ' through the Fleet logbook' : ''}. If it is the same fill, void one of them. If it is a second fill, record the meter at each so the two can be told apart.` })
       const reading = n(saved.meterReading)
       if (reading !== null) {
         const mine = rows.filter(r => r.machineId === saved.machineId && r.entry.entryType === 'issue' && n(r.entry.meterReading) !== null)

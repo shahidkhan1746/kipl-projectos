@@ -135,6 +135,22 @@ describe('summary for a period', () => {
     expect([t2.kmPerLitre, t2.logbookKmPerLitre]).toEqual([null, 7.54])
   })
 
+  it('puts two fills of one machine on the same day in meter order, whatever order they were typed in', () => {
+    const withDg: MachineInput[] = [...machines, { id: 'dg', name: 'Mahindra Powerol DG set', ownership: 'owned', fuelType: 'diesel', meterUnit: 'hours' }]
+    // The evening fill (meter 1212) was typed before the morning one (1200).
+    const rows = runLedger([
+      e('receipt', '2026-12-02', 600),
+      e('issue', '2026-12-02', 40, { machineId: 'dg', meterReading: 1212 }),
+      e('issue', '2026-12-02', 40, { machineId: 'dg', meterReading: 1200 }),
+      e('issue', '2026-12-03', 40, { machineId: 'dg', meterReading: 1220 }),
+    ], withDg)
+    expect(rows.filter(r => r.machineId === 'dg').map(r => Number(r.entry.meterReading))).toEqual([1200, 1212, 1220])
+    const s = summarise(rows, withDg, '2026-12-01', '2026-12-31')
+    // 80 L burnt between 1200 and 1220 hours: 4 L an hour, and no "meter went backwards".
+    expect(s.machines.find(m => m.machineId === 'dg')!.meterRate).toBe(4)
+    expect(s.warnings.filter(w => w.kind === 'meter_backwards')).toEqual([])
+  })
+
   it('works out litres per hour from meter readings at each fill', () => {
     const rows = runLedger([
       e('receipt', '2026-11-01', 1000),
