@@ -28,6 +28,11 @@ const machineInput = (m: FuelMachine): MachineInput => ({
   fuelType: m.fuelType, meterUnit: m.meterUnit, logbookNames: m.logbookNames, active: m.active,
 })
 const litresText = (l: number) => `${l.toLocaleString('en-IN', { maximumFractionDigits: 2 })} L`
+/**
+ * A bill number as compared for duplicates: case and spacing ignored, but its
+ * slashes and dashes kept, so "1/23" and "12/3" stay two different bills.
+ */
+const billKey = (b: string | null | undefined) => (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
 
 @Injectable()
 export class FuelService {
@@ -211,13 +216,16 @@ export class FuelService {
       // Two loads in a day are normal (600 L morning and evening); the same
       // load entered twice is not, and would be charged to the pump advance
       // twice. The bill number tells them apart.
-      const bill = normaliseName(saved.billNo)
-      const others = rows.filter(r => r.entry.id !== saved.id && r.entry.entryType === 'receipt')
-      const sameBill = bill ? others.find(r => normaliseName((r.entry as FuelEntry).billNo) === bill) : undefined
-      const sameLoad = others.find(r => r.entry.date === saved.date && Number(r.entry.litres) === Number(saved.litres)
-        && (!bill || !normaliseName((r.entry as FuelEntry).billNo)))
+      // Only purchases from the same supplier: two pumps can each have a bill 4801.
+      const sameSupplier = (o: FuelEntry) => saved.supplierId || o.supplierId
+        ? saved.supplierId === o.supplierId
+        : normaliseName(saved.supplier) === normaliseName(o.supplier)
+      const bill = billKey(saved.billNo)
+      const others = rows.map(r => r.entry as FuelEntry).filter(o => o.id !== saved.id && o.entryType === 'receipt' && sameSupplier(o))
+      const sameBill = bill ? others.find(o => billKey(o.billNo) === bill) : undefined
+      const sameLoad = others.find(o => o.date === saved.date && Number(o.litres) === Number(saved.litres) && (!bill || !billKey(o.billNo)))
       if (sameBill) {
-        warnings.push({ kind: 'possible_duplicate', message: `Bill ${saved.billNo} is already entered, on ${sameBill.entry.date}. If it is the same purchase, void one of them.` })
+        warnings.push({ kind: 'possible_duplicate', message: `Bill ${saved.billNo!.trim()} is already entered, on ${sameBill.date}. If it is the same purchase, void one of them.` })
       } else if (sameLoad) {
         warnings.push({ kind: 'possible_duplicate', message: `A purchase of ${litresText(Number(saved.litres))} on ${saved.date} is already recorded. If it is the same one, void one of them. If it is a second load, enter each one's bill number so the two can be told apart.` })
       }

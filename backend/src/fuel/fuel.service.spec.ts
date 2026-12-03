@@ -165,6 +165,24 @@ describe('FuelService two entries in a day', () => {
     const noBill = await service.createEntry(receipt({}), user)
     expect(noBill.warnings.find(w => w.kind === 'possible_duplicate')!.message).toContain("enter each one's bill number")
   })
+
+  it('flags two same-size purchases in a day when neither has a bill number', async () => {
+    const { service } = setup()
+    expect((await service.createEntry(receipt({}), user)).warnings).toEqual([])
+    const second = await service.createEntry(receipt({}), user)
+    expect(second.warnings.map(w => w.kind)).toEqual(['possible_duplicate'])
+  })
+
+  it('compares bill numbers only within one supplier, and keeps their slashes', async () => {
+    const { service } = setup()
+    await service.createEntry(receipt({ supplier: 'Hazratbal Filling Station', billNo: '4801' }), user)
+    // Another pump's own bill 4801 is a different purchase.
+    expect((await service.createEntry(receipt({ date: '2026-12-01', supplier: 'IOCL Nishat', billNo: '4801' }), user)).warnings).toEqual([])
+    await service.createEntry(receipt({ date: '2026-11-30', supplier: 'Hazratbal Filling Station', litres: 300, billNo: '1/23' }), user)
+    expect((await service.createEntry(receipt({ date: '2026-11-29', supplier: 'Hazratbal Filling Station', litres: 200, billNo: '12/3' }), user)).warnings).toEqual([])
+    const repeat = await service.createEntry(receipt({ date: '2026-11-28', supplier: 'Hazratbal Filling Station', litres: 100, billNo: ' 1/23 ' }), user)
+    expect(repeat.warnings.map(w => w.message)).toEqual(['Bill 1/23 is already entered, on 2026-11-30. If it is the same purchase, void one of them.'])
+  })
 })
 
 describe('FuelService staff vehicles', () => {

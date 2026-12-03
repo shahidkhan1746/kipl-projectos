@@ -74,7 +74,8 @@ export function sortEntries<T extends LedgerInput>(entries: T[]): T[] {
   sorted.forEach((e, i) => {
     if (e.entryType !== 'issue' || !e.machineId || num(e.meterReading) === null) return
     const key = `${e.date}|${e.machineId}`
-    sameDay.set(key, [...(sameDay.get(key) ?? []), i])
+    const at = sameDay.get(key)
+    if (at) at.push(i); else sameDay.set(key, [i])
   })
   for (const at of sameDay.values()) {
     if (at.length < 2) continue
