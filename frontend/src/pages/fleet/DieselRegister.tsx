@@ -9,7 +9,7 @@ import { fuelApi } from '@/api/fuel.api'
 import { PAYMENT_MODES } from '@/api/fuel.api'
 import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, MachineUse, Ownership, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
 import { localToday } from '../assets/assetHelpers'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, rowParty, rupees, shortDate, staffLine } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, joinHours, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
 import type { CoverLevel } from './dieselRegister'
 import { AdvanceTrend, StockGauge, StockTrend } from './DieselCharts'
 import './DieselRegister.css'
@@ -157,7 +157,7 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
                 <td className="dz-num dz-in">{out ? '' : litres(r.litres)}</td>
                 <td className="dz-num dz-out">{out ? litres(Math.abs(r.litres)) : ''}</td>
                 <td className="dz-num dz-balance">{litres(r.balance)}</td>
-                <td className="dz-num">{r.meterReading ?? ''}</td>
+                <td className="dz-num dz-nowrap">{meterText(r.meterReading, r.machineId ? machines.get(r.machineId)?.meterUnit : undefined)}</td>
                 <td className="dz-num">{r.amount !== null ? rupees(r.amount) : r.cost !== null ? <span title="At the average purchase rate">{rupees(r.cost)}</span> : ''}</td>
                 <td>{r.recordedByName || '—'}</td>
                 {canManage && <td className="dz-nowrap dz-row-actions">
@@ -227,7 +227,7 @@ function MachineCard({ m, share }: { m: MachineUse; share: number }) {
     <div className="dz-share dz-depth" title={`${Math.round(share * 100)}% of the month's diesel`}><span style={{ width: `${Math.min(100, Math.round(share * 100))}%` }} /></div>
     <dl className="dz-mcard-stats dz-depth">
       <div><dt>Burn</dt><dd className={rate.value === 'Not known' ? 'dz-muted' : ''}>{rate.value}</dd></div>
-      <div><dt>Last meter</dt><dd>{m.lastMeter === null ? '—' : `${m.lastMeter} ${m.meterUnit === 'km' ? 'km' : 'h'}`}</dd></div>
+      <div><dt>Last meter</dt><dd>{m.lastMeter === null ? '—' : meterText(m.lastMeter, m.meterUnit)}</dd></div>
       <div><dt>Cost</dt><dd>{m.fills ? (m.cost === null ? <span className="dz-muted">Needs rates</span> : rupees(m.cost)) : '—'}</dd></div>
     </dl>
     <small className="dz-mcard-basis dz-depth">{rate.basis}</small>
@@ -383,7 +383,10 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const [operator, setOperator] = useState(row?.operator ?? '')
   const [qty, setQty] = useState(row ? String(Math.abs(row.litres)) : '')
   const [direction, setDirection] = useState<'more' | 'less'>(row && row.litres < 0 ? 'less' : 'more')
-  const [meter, setMeter] = useState(row?.meterReading !== null && row?.meterReading !== undefined ? String(row.meterReading) : '')
+  // Hour meters are typed as the DG panel shows them: whole hours, then minutes.
+  const startOnHours = row?.meterReading != null && reg.machines.find(m => m.id === row.machineId)?.meterUnit !== 'km' ? splitHours(row.meterReading) : null
+  const [meter, setMeter] = useState(row?.meterReading != null ? String(startOnHours ? startOnHours.hours : row.meterReading) : '')
+  const [meterMin, setMeterMin] = useState(startOnHours ? String(startOnHours.minutes) : '')
   const [noMeter, setNoMeter] = useState(!!row && kind === 'issue' && row.meterReading === null)
   // Purchases come from a listed supplier (the default pump unless changed), or one typed in.
   const listed = reg.suppliers.filter(x => x.active || x.id === row?.supplierId)
@@ -401,7 +404,11 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const [amount, setAmount] = useState(row?.amount !== null && row?.amount !== undefined ? String(row.amount) : '')
   const [billNo, setBillNo] = useState(row?.billNo ?? '')
   const [remarks, setRemarks] = useState(row?.remarks ?? '')
-  const unit = machine?.meterUnit === 'km' ? 'Odometer (km)' : 'Hour meter (hours)'
+  const hourMeter = machine?.meterUnit !== 'km'
+  const minutesNum = meterMin === '' ? 0 : Number(meterMin)
+  const meterBad = !hourMeter || meter === '' ? null
+    : !Number.isInteger(Number(meter)) ? 'Whole hours here; the minutes go in the next box'
+      : !Number.isInteger(minutesNum) || minutesNum < 0 || minutesNum > 59 ? 'Minutes are 0 to 59' : null
   const staffVehicle = machine?.ownership === 'staff'
   const litresNum = Number(qty)
   const autoAmount = kind === 'receipt' && rate && qty && !amount ? Math.round(Number(rate) * litresNum) : null
@@ -412,7 +419,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         projectId, entryType: kind, date, fuelType: machine?.fuelType ?? 'diesel',
         litres: kind === 'adjustment' && direction === 'less' ? -litresNum : litresNum,
         remarks: remarks.trim() || null,
-        ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || staffVehicle || meter === '' ? null : Number(meter) } : {}),
+        ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || staffVehicle || meter === '' ? null : hourMeter ? joinHours(Number(meter), minutesNum) : Number(meter) } : {}),
         ...(kind === 'receipt' ? {
           rate: rate === '' ? null : Number(rate), amount: amount === '' ? null : Number(amount), billNo: billNo.trim() || null,
           supplierId: chosen?.id ?? null, supplier: chosen ? null : supplier.trim() || null,
@@ -429,7 +436,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   // A staff member's own car is not plant: no meter is asked for.
   const meterMissing = kind === 'issue' && !staffVehicle && !noMeter && meter === ''
   // "Other" with no name would quietly become the default pump on the server.
-  const blocked = !date || !(litresNum > 0) || (kind === 'issue' && (!machineId || meterMissing || (noMeter && !staffVehicle && !remarks.trim()))) || (kind === 'adjustment' && !remarks.trim())
+  const blocked = !date || !(litresNum > 0) || (kind === 'issue' && (!machineId || meterMissing || (!noMeter && !staffVehicle && !!meterBad) || (noMeter && !staffVehicle && !remarks.trim()))) || (kind === 'adjustment' && !remarks.trim())
     || (kind === 'receipt' && !chosen && !supplier.trim())
   const billValue = amount ? Number(amount) : rate && qty ? Number(rate) * litresNum : null
   const fromAdvance = kind === 'receipt' && chosen && reg.pump?.supplier.id === chosen.id ? reg.pump : null
@@ -451,7 +458,13 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         <label>{kind === 'adjustment' ? 'By how many litres *' : 'Litres *'}<input inputMode="decimal" type="number" min="0.1" step="0.1" required value={qty} onChange={e => setQty(e.target.value)} /></label>
         {kind === 'issue' && <>
           <label>Operator<input value={operator} maxLength={120} onChange={e => setOperator(e.target.value)} placeholder={machine?.operator ?? 'Who took the diesel'} /></label>
-          {!staffVehicle && <label>{unit} {noMeter ? '' : '*'}<input inputMode="decimal" type="number" min="0" step="0.1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder={machine ? 'Reading when filled' : 'Choose the machine first'} /></label>}
+          {!staffVehicle && (hourMeter
+            ? <div className="dz-meter-hm">
+                <label>Run hours {noMeter ? '' : '*'}<input inputMode="numeric" type="number" min="0" step="1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder={machine ? 'e.g. 1094' : 'Choose the machine first'} /></label>
+                <label>Min<input inputMode="numeric" type="number" min="0" max="59" step="1" value={meterMin} disabled={noMeter} onChange={e => setMeterMin(e.target.value)} placeholder="48" /></label>
+                <small className={meterBad && !noMeter ? 'dz-field-error' : ''}>{meterBad && !noMeter ? meterBad : 'As the panel shows it: Run Hrs, hours and minutes'}</small>
+              </div>
+            : <label>Odometer (km) {noMeter ? '' : '*'}<input inputMode="decimal" type="number" min="0" step="0.1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder="Reading when filled" /></label>)}
         </>}
         {kind === 'receipt' && <>
           <label>Rate (₹ per litre)<input inputMode="decimal" type="number" min="0" step="0.01" value={rate} onChange={e => setRate(e.target.value)} /></label>

@@ -6,7 +6,7 @@ import { User } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
 import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
-import { MachineInput, matchLogbookName, normaliseName, runLedger, summarise } from './fuel-math'
+import { MachineInput, matchLogbookName, meterText, normaliseName, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
 
 /** Today on site. The server runs in UTC; a fill at 2 a.m. in Srinagar belongs to that day. */
@@ -244,7 +244,10 @@ export class FuelService {
         const mine = rows.filter(r => r.machineId === saved.machineId && r.entry.entryType === 'issue' && n(r.entry.meterReading) !== null)
         const at = mine.findIndex(r => r.entry.id === saved.id)
         const previous = at > 0 ? Number(mine[at - 1].entry.meterReading) : null
-        if (previous !== null && reading < previous) warnings.push({ kind: 'meter_backwards', message: `The meter reading ${reading} is lower than the last one, ${previous}. Check the reading, or note it if the meter was changed.` })
+        if (previous !== null && reading < previous) {
+          const unit = machines.find(m => m.id === saved.machineId)?.meterUnit ?? 'hours'
+          warnings.push({ kind: 'meter_backwards', message: `The meter reading ${meterText(reading, unit)} is lower than the last one, ${meterText(previous, unit)}. Check the reading, or note it if the meter was changed.` })
+        }
       }
     }
     return warnings

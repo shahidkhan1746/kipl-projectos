@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FuelMachine, FuelRegister, FuelRow, PumpAccount } from '@/api/fuel.api'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, joinHours, meterText, splitHours } from './dieselRegister'
 
 const machine = (over: Partial<FuelMachine>): FuelMachine => ({
   id: 'pc210', projectId: 'p', name: 'Komatsu PC210 excavator', kind: 'Excavator', ownership: 'owned', ownerName: null, assetId: null,
@@ -156,5 +156,26 @@ describe('staff allowances', () => {
     expect(staffLine({ person: 'Rinku', litres: 30, fills: 3, cost: 2892.6, vehicles: ["Rinku's car"] }))
       .toBe("Rinku: 30 L in 3 fills (₹2,893) for Rinku's car, a staff member's own vehicle.")
     expect(staffLine({ person: 'Rinku', litres: 10, fills: 1, cost: null, vehicles: ["Rinku's car"] })).toBe("Rinku: 10 L in 1 fill for Rinku's car, a staff member's own vehicle.")
+  })
+})
+
+describe('hour meters in hours and minutes', () => {
+  it('reads the DG panel\'s "1094 hrs 48 min" as 1094.8 hours, and every minute back again', () => {
+    expect(joinHours(1094, 48)).toBe(1094.8)
+    expect(splitHours(1094.8)).toEqual({ hours: 1094, minutes: 48 })
+    for (let m = 0; m < 60; m++) expect(splitHours(joinHours(1094, m))).toEqual({ hours: 1094, minutes: m })
+    expect(meterText(1094.8, 'hours')).toBe('1,094 h 48 min')
+    expect(meterText(41445, 'km')).toBe('41,445 km')
+    expect(meterText(null, 'hours')).toBe('')
+  })
+
+  it('words a meter going backwards in hours and minutes', () => {
+    expect(describeWarning({ kind: 'meter_backwards', machineId: 'dg', name: 'DG set', date: '2026-12-05', reading: 1094.5, previous: 1094.8, meterUnit: 'hours' }))
+      .toBe('DG set: the meter reads 1,094 h 30 min on 05 Dec, lower than the 1,094 h 48 min before it.')
+  })
+
+  it('writes hour meter readings in the spreadsheet as the panel shows them', () => {
+    const reg = register([row({ litres: 30, balance: 570, meterReading: 1094.8 })])
+    expect(registerCsv(reg).split('\r\n')[1]).toContain('"1,094 h 48 min"')
   })
 })

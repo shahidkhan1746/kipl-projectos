@@ -38,6 +38,10 @@ Record each fill in one place only. If the same fill is recorded both ways, the 
 - **Warnings:** stock below zero, purchases with no rate, fills with no meter reading, a meter reading lower than the last one, and logbook diesel for a machine not on the list.
 - **Days left (the dial):** litres issued per day over the last 14 days, or since the register began if that is sooner, and the stock now divided by that rate. The dial reads 0 to 10+ days: red under 2 days ("Buy diesel now"), amber under 4 ("Running low"), green beyond. It is always worked out to today, whatever month is open. If nothing was issued in that window there is no rate, and the dial says so instead of guessing. It shows days, not how full the tank is, because the store's capacity is not recorded. The website and the app show the same dial.
 
+## Meter readings
+
+Hour meters are entered as the panel shows them: the DG set's controller reads "Run Hrs: 1094 hrs 48 min", so the form asks for run hours (1094) and minutes (48), never a decimal. Typing minutes after a decimal point was the easy mistake: 1094.48 is 1094 hours 29 minutes, not 48. The register keeps the reading as decimal hours to two places, which holds every minute exactly, and shows it back as "1,094 h 48 min" on the page, the PDF, the spreadsheet and the app. Odometer vehicles are entered and shown in km.
+
 ## Two in a day
 
 Each fill and each purchase is its own entry, as many as there are in a day; there is no "morning" or "evening" entry, and no time to enter.

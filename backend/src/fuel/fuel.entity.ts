@@ -76,7 +76,8 @@ export class FuelEntry extends BaseEntity {
   /** Issues: the machine, who received it, and its meter at the time. */
   @Column({ name: 'machine_id', type: 'uuid', nullable: true }) machineId: string | null
   @Column({ type: 'varchar', length: 120, nullable: true }) operator: string | null
-  @Column({ name: 'meter_reading', type: 'decimal', precision: 12, scale: 1, nullable: true }) meterReading: number | null
+  /** Decimal hours for hour meters (entered as hours and minutes, kept to the minute), km for odometers. */
+  @Column({ name: 'meter_reading', type: 'decimal', precision: 12, scale: 2, nullable: true }) meterReading: number | null
   /** The machine as the Fleet logbook named it, for issues that came from a logbook entry. */
   @Column({ name: 'logbook_machine', type: 'varchar', length: 120, nullable: true }) logbookMachine: string | null
   /** The Fleet logbook entry this issue was recorded through, if any. */

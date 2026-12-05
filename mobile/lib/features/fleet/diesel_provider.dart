@@ -361,6 +361,24 @@ class DieselState {
       );
 }
 
+/// Hour meters are read the way the DG panel shows them, hours and minutes
+/// ("1094 hrs 48 min"), and kept as decimal hours (1094.8) for the arithmetic.
+/// Two decimal places keep every minute exactly.
+double joinHours(int hours, int minutes) => ((hours + minutes / 60) * 100).round() / 100;
+
+/// 1094.8 -> (1094, 48).
+(int, int) splitHours(double v) {
+  final total = (v * 60).round();
+  return (total ~/ 60, total % 60);
+}
+
+/// "1094 h 48 min" for an hour meter, "41445 km" for an odometer.
+String meterLabel(double v, {required bool km}) {
+  if (km) return '${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString()} km';
+  final (h, m) = splitHours(v);
+  return '$h h $m min';
+}
+
 /// "1,234.5 L"
 String litresLabel(double v) {
   final rounded = v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
@@ -433,7 +451,8 @@ List<String> describeWarnings(List raw) => [
           'no_meter' =>
             'No meter reading at any fill for ${[for (final m in (w['machines'] as List? ?? [])) (m as Map)['name']].join(', ')}, so their consumption cannot be checked.',
           'meter_backwards' =>
-            '${w['name']}: meter reads ${w['reading']} on ${w['date']}, lower than ${w['previous']} before it.',
+            '${w['name']}: meter reads ${meterLabel(jsonDouble(w['reading']) ?? 0, km: w['meterUnit'] == 'km')} on ${w['date']}, '
+                'lower than ${meterLabel(jsonDouble(w['previous']) ?? 0, km: w['meterUnit'] == 'km')} before it.',
           'unpriced_receipts' =>
             '${w['count']} purchase${w['count'] == 1 ? '' : 's'} this month (${litresLabel(jsonDouble(w['litres']) ?? 0)}) without a rate. Enter the rate on the website so the diesel can be costed.',
           'unlisted_machine' =>

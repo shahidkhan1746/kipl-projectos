@@ -41,6 +41,9 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   final _litres = TextEditingController();
   final _operator = TextEditingController();
   final _meter = TextEditingController();
+
+  /// Hour meters: the minutes, beside the whole hours in [_meter], as the DG panel reads.
+  final _meterMin = TextEditingController();
   final _rate = TextEditingController();
   final _amount = TextEditingController();
   final _supplier = TextEditingController();
@@ -50,7 +53,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   @override
   void dispose() {
     _tabs.dispose();
-    for (final c in [_litres, _operator, _meter, _rate, _amount, _supplier, _billNo, _remarks]) {
+    for (final c in [_litres, _operator, _meter, _meterMin, _rate, _amount, _supplier, _billNo, _remarks]) {
       c.dispose();
     }
     super.dispose();
@@ -118,7 +121,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
       if (_isIssue) ...{
         'machineId': _machineId,
         'operator': _text(_operator),
-        'meterReading': _noMeter || machine?.staff == true ? null : _num(_meter),
+        'meterReading': _noMeter || machine?.staff == true
+            ? null
+            : machine?.usesKm == true
+                ? _num(_meter)
+                : joinHours(int.parse(_meter.text.trim()), int.tryParse(_meterMin.text.trim()) ?? 0),
       } else ...{
         'rate': _num(_rate),
         'amount': _num(_amount),
@@ -128,7 +135,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
     });
     if (!ok || !mounted) return;
     setState(() {
-      for (final c in [_litres, _meter, _rate, _amount, _supplier, _billNo, _remarks]) {
+      for (final c in [_litres, _meter, _meterMin, _rate, _amount, _supplier, _billNo, _remarks]) {
         c.clear();
       }
       _noMeter = false;
@@ -259,21 +266,68 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
             // A staff member's own car is not plant: no meter is asked for.
             if (machine?.staff != true) ...[
             const SizedBox(height: Space.lg),
-            KiplTextField(
-              key: const ValueKey('meter'),
-              controller: _meter,
-              label: machine?.usesKm == true ? 'Odometer (km)' : 'Hour meter (hours)',
-              helper: 'The reading when the diesel went in',
-              hint: 'e.g. 6935.2',
-              enabled: canRecord && !_noMeter,
-              prefixIcon: Icons.speed_outlined,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              validator: (v) {
-                if (_noMeter) return null;
-                if ((v ?? '').trim().isEmpty) return 'Enter the meter reading, or tick "Meter not read"';
-                return _optionalNumber(v);
-              },
-            ),
+            if (machine?.usesKm == true)
+              KiplTextField(
+                key: const ValueKey('meter'),
+                controller: _meter,
+                label: 'Odometer (km)',
+                helper: 'The reading when the diesel went in',
+                hint: 'e.g. 41445',
+                enabled: canRecord && !_noMeter,
+                prefixIcon: Icons.speed_outlined,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                validator: (v) {
+                  if (_noMeter) return null;
+                  if ((v ?? '').trim().isEmpty) return 'Enter the meter reading, or tick "Meter not read"';
+                  return _optionalNumber(v);
+                },
+              )
+            else
+              // Hour meters as the DG panel reads them: whole hours, then minutes.
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: KiplTextField(
+                      key: const ValueKey('meter'),
+                      controller: _meter,
+                      label: 'Run hours',
+                      helper: 'As the panel shows it',
+                      hint: 'e.g. 1094',
+                      enabled: canRecord && !_noMeter,
+                      prefixIcon: Icons.speed_outlined,
+                      keyboardType: TextInputType.number,
+                      validator: (v) {
+                        if (_noMeter) return null;
+                        final t = (v ?? '').trim();
+                        if (t.isEmpty) return 'Enter the meter reading, or tick "Meter not read"';
+                        if (int.tryParse(t) == null || int.parse(t) < 0) return 'Whole hours; minutes go beside';
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Expanded(
+                    flex: 2,
+                    child: KiplTextField(
+                      key: const ValueKey('meterMin'),
+                      controller: _meterMin,
+                      label: 'Min',
+                      hint: '48',
+                      enabled: canRecord && !_noMeter,
+                      keyboardType: TextInputType.number,
+                      validator: (v) {
+                        if (_noMeter) return null;
+                        final t = (v ?? '').trim();
+                        if (t.isEmpty) return null;
+                        final m = int.tryParse(t);
+                        return m == null || m < 0 || m > 59 ? '0 to 59' : null;
+                      },
+                    ),
+                  ),
+                ],
+              ),
             SwitchListTile(
               key: const ValueKey('noMeter'),
               contentPadding: EdgeInsets.zero,
@@ -487,7 +541,7 @@ class _EntryTile extends StatelessWidget {
     final details = [
       DateFormatters.shortDate.format(DateTime.parse(entry.date)),
       if (entry.operator != null && entry.operator!.isNotEmpty) entry.operator!,
-      if (entry.meterReading != null) 'meter ${entry.meterReading}',
+      if (entry.meterReading != null) 'meter ${meterLabel(entry.meterReading!, km: machine?.usesKm == true)}',
       if (entry.fromLogbook) 'from the logbook',
     ].join(' · ');
     final change = '${entry.isOut ? '−' : '+'}${litresLabel(entry.litres.abs())}';

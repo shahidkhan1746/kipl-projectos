@@ -24,7 +24,8 @@ export class FuelEntryDto {
   @IsOptional() @IsString() @MaxLength(80) billNo?: string | null
   @ValidateIf(o => o.entryType === 'issue') @IsUUID() machineId?: string | null
   @IsOptional() @IsString() @MaxLength(120) operator?: string | null
-  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 1 }) @Min(0) meterReading?: number | null
+  /** Decimal hours (1094 h 48 min is 1094.8) or km. Two places keep hour meters to the minute. */
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) meterReading?: number | null
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string | null
   @IsOptional() @IsString() @MaxLength(500) photoUrl?: string | null
 }
