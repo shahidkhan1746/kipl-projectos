@@ -167,6 +167,8 @@ describe('hour meters in hours and minutes', () => {
     expect(meterText(1094.8, 'hours')).toBe('1,094 h 48 min')
     expect(meterText(41445, 'km')).toBe('41,445 km')
     expect(meterText(null, 'hours')).toBe('')
+    // A logbook vehicle not on the machine list: its unit is not known, so the number stays as it is.
+    expect(meterText(41445, undefined)).toBe('41,445')
   })
 
   it('words a meter going backwards in hours and minutes', () => {

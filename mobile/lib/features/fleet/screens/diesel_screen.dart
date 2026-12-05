@@ -74,6 +74,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   }
 
   void _pickMachine(FuelMachine m) => setState(() {
+        // From an hour meter to an odometer or back: a reading typed for one is wrong for the other.
+        if ((ref.read(dieselProvider).machine(_machineId)?.usesKm ?? false) != m.usesKm) {
+          _meter.clear();
+          _meterMin.clear();
+        }
         _machineId = m.id;
         _operator.text = m.operator ?? '';
       });
@@ -541,7 +546,7 @@ class _EntryTile extends StatelessWidget {
     final details = [
       DateFormatters.shortDate.format(DateTime.parse(entry.date)),
       if (entry.operator != null && entry.operator!.isNotEmpty) entry.operator!,
-      if (entry.meterReading != null) 'meter ${meterLabel(entry.meterReading!, km: machine?.usesKm == true)}',
+      if (entry.meterReading != null) 'meter ${meterLabel(entry.meterReading!, km: machine?.usesKm)}',
       if (entry.fromLogbook) 'from the logbook',
     ].join(' · ');
     final change = '${entry.isOut ? '−' : '+'}${litresLabel(entry.litres.abs())}';

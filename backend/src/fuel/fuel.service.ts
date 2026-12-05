@@ -176,6 +176,11 @@ export class FuelService {
     const machine = dto.machineId ? await this.machines.findOne({ where: { id: dto.machineId, projectId: dto.projectId } }) : null
     if (!machine) throw new BadRequestException('Choose the machine the fuel went into')
     if (!machine.active) throw new BadRequestException(`${machine.name} is marked as no longer on site`)
+    // Two decimal places are for hour meters, to keep their minutes; an odometer reads to 0.1 km at most.
+    const reading = n(dto.meterReading)
+    if (reading !== null && machine.meterUnit === 'km' && Math.abs(reading * 10 - Math.round(reading * 10)) > 1e-6) {
+      throw new BadRequestException('An odometer reading takes at most one decimal place')
+    }
     return {
       ...base, fuelType: machine.fuelType, litres, machineId: machine.id,
       operator: text(dto.operator) ?? machine.operator, meterReading: n(dto.meterReading),

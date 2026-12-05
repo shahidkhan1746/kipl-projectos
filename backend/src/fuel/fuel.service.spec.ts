@@ -194,6 +194,15 @@ describe('FuelService staff vehicles', () => {
     expect(saved).toMatchObject({ ownership: 'staff', ownerName: 'Rinku', assetId: null })
   })
 
+  it('keeps odometer readings to one decimal place, and hour meters to the minute', async () => {
+    const { service } = setup()
+    const tipper = await service.createMachine({ projectId: PROJECT, name: 'Tipper', ownership: 'owned', fuelType: 'diesel', meterUnit: 'km' } as any, user)
+    await expect(service.createEntry({ projectId: PROJECT, entryType: 'issue', date: '2026-11-22', litres: 5, machineId: tipper.id, meterReading: 41445.25 } as any, user)).rejects.toThrow('at most one decimal place')
+    expect((await service.createEntry({ projectId: PROJECT, entryType: 'issue', date: '2026-11-22', litres: 5, machineId: tipper.id, meterReading: 41445.2 } as any, user)).entry.meterReading).toBe(41445.2)
+    // 1094 h 47 min is 1094.78 hours: two places, allowed on an hour meter.
+    expect((await service.createEntry(issue({ litres: 5, meterReading: 1094.78 }), user)).entry.meterReading).toBe(1094.78)
+  })
+
   it('takes diesel to a staff vehicle without a meter reading', async () => {
     const { service } = setup()
     const saved = await service.createMachine(car(), user)

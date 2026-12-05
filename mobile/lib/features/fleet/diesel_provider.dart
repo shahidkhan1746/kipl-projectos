@@ -372,8 +372,11 @@ double joinHours(int hours, int minutes) => ((hours + minutes / 60) * 100).round
   return (total ~/ 60, total % 60);
 }
 
-/// "1094 h 48 min" for an hour meter, "41445 km" for an odometer.
-String meterLabel(double v, {required bool km}) {
+/// "1094 h 48 min" for an hour meter, "41445 km" for an odometer. With no
+/// known meter (a logbook vehicle not on the machine list), the plain number:
+/// it may be km, and must not be turned into hours and minutes.
+String meterLabel(double v, {required bool? km}) {
+  if (km == null) return v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
   if (km) return '${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString()} km';
   final (h, m) = splitHours(v);
   return '$h h $m min';

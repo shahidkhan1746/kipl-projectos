@@ -36,9 +36,14 @@ export function splitHours(v: number) {
 }
 export const joinHours = (hours: number, minutes: number) => Math.round((hours + minutes / 60) * 100) / 100
 
-/** "1,094 h 48 min" for an hour meter, "41,445 km" for an odometer. */
+/**
+ * "1,094 h 48 min" for an hour meter, "41,445 km" for an odometer. With no
+ * known meter (a logbook vehicle not on the machine list), the plain number:
+ * it may be km, and must not be turned into hours and minutes.
+ */
 export function meterText(v: number | null | undefined, unit: 'hours' | 'km' | undefined) {
   if (v === null || v === undefined) return ''
+  if (unit === undefined) return Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })
   if (unit === 'km') return `${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })} km`
   const { hours, minutes } = splitHours(Number(v))
   return `${hours.toLocaleString('en-IN')} h ${minutes} min`

@@ -448,7 +448,11 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
       {kind === 'issue' && <fieldset className="dz-machines" aria-label="Machine">
         <legend>Machine *</legend>
         <div>{active.map(m => <label key={m.id} className={machineId === m.id ? 'is-on' : ''}>
-          <input type="radio" name="machine" value={m.id} checked={machineId === m.id} onChange={() => { setMachineId(m.id); if (!row) setOperator(m.operator ?? '') }} />
+          <input type="radio" name="machine" value={m.id} checked={machineId === m.id} onChange={() => {
+            // From an hour meter to an odometer or back: a reading typed for one is wrong for the other.
+            if ((machine?.meterUnit ?? 'hours') !== m.meterUnit) { setMeter(''); setMeterMin('') }
+            setMachineId(m.id); if (!row) setOperator(m.operator ?? '')
+          }} />
           <strong>{m.name}</strong><small>{m.ownership === 'hired' ? `Hired · ${m.ownerName}` : m.ownership === 'staff' ? `Staff allowance · ${m.ownerName}` : `Own${m.operator ? ` · ${m.operator}` : ''}`}</small>
         </label>)}</div>
       </fieldset>}
