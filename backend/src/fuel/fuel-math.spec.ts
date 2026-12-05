@@ -1,4 +1,4 @@
-import { LedgerInput, MachineInput, matchLogbookName, runLedger, sortEntries, summarise } from './fuel-math'
+import { LedgerInput, MachineInput, matchLogbookName, meterText, runLedger, sortEntries, summarise } from './fuel-math'
 
 const machines: MachineInput[] = [
   { id: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210, Poclain' },
@@ -149,6 +149,27 @@ describe('summary for a period', () => {
     // 80 L burnt between 1200 and 1220 hours: 4 L an hour, and no "meter went backwards".
     expect(s.machines.find(m => m.machineId === 'dg')!.meterRate).toBe(4)
     expect(s.warnings.filter(w => w.kind === 'meter_backwards')).toEqual([])
+  })
+
+  it('reads hour meters as the DG panel shows them, to the minute', () => {
+    // The panel's "1094 hrs 48 min" is stored as 1094.8 hours.
+    expect(meterText(1094.8, 'hours')).toBe('1,094 h 48 min')
+    // Every minute survives the round trip through two decimal places.
+    for (let m = 0; m < 60; m++) expect(meterText(Math.round((1094 + m / 60) * 100) / 100, 'hours')).toBe(`1,094 h ${m} min`)
+    expect(meterText(41445, 'km')).toBe('41,445 km')
+  })
+
+  it("measures the DG set's burn to the minute: 1094 h 48 min to 1102 h 21 min on 30 L", () => {
+    const withDg: MachineInput[] = [...machines, { id: 'dg', name: 'Mahindra Powerol DG set', ownership: 'owned', fuelType: 'diesel', meterUnit: 'hours' }]
+    const hm = (h: number, m: number) => Math.round((h + m / 60) * 100) / 100
+    const rows = runLedger([
+      e('receipt', '2026-12-01', 600),
+      e('issue', '2026-12-04', 30, { machineId: 'dg', meterReading: hm(1094, 48) }),
+      e('issue', '2026-12-05', 30, { machineId: 'dg', meterReading: hm(1102, 21) }),
+    ], withDg)
+    // 7 h 33 min is 7.55 h; 30 L over that is 3.97 L/hr. Minutes typed as decimals
+    // (1094.48 to 1102.21) would have made it 7.73 h and 3.88 L/hr.
+    expect(summarise(rows, withDg, '2026-12-01', '2026-12-31').machines.find(m => m.machineId === 'dg')!.meterRate).toBe(3.97)
   })
 
   it('works out litres per hour from meter readings at each fill', () => {

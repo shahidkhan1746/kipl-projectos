@@ -24,6 +24,31 @@ export const rupees = (n: number | null | undefined) =>
 /** jsPDF's built-in fonts have no rupee sign. */
 const pdfRupees = (n: number | null | undefined) => (n === null || n === undefined ? '' : `Rs ${Math.round(Number(n)).toLocaleString('en-IN')}`)
 
+/**
+ * Hour meters are read the way the DG panel shows them, hours and minutes
+ * ("1094 hrs 48 min"), and kept as decimal hours (1094.8) for the arithmetic.
+ * Two decimal places keep every minute: m/60 rounded to 0.01 h is never more
+ * than 0.3 min out, so it reads back as the same minute.
+ */
+export function splitHours(v: number) {
+  const total = Math.round(v * 60)
+  return { hours: Math.floor(total / 60), minutes: total % 60 }
+}
+export const joinHours = (hours: number, minutes: number) => Math.round((hours + minutes / 60) * 100) / 100
+
+/**
+ * "1,094 h 48 min" for an hour meter, "41,445 km" for an odometer. With no
+ * known meter (a logbook vehicle not on the machine list), the plain number:
+ * it may be km, and must not be turned into hours and minutes.
+ */
+export function meterText(v: number | null | undefined, unit: 'hours' | 'km' | undefined) {
+  if (v === null || v === undefined) return ''
+  if (unit === undefined) return Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+  if (unit === 'km') return `${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })} km`
+  const { hours, minutes } = splitHours(Number(v))
+  return `${hours.toLocaleString('en-IN')} h ${minutes} min`
+}
+
 export const shortDate = (iso: string) => {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
   return new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
@@ -124,7 +149,7 @@ export function describeWarning(w: FuelWarning): string {
   switch (w.kind) {
     case 'negative_stock': return `${w.fuelType === 'petrol' ? 'Petrol' : 'Diesel'} stock goes below zero (${litres(w.balance)}) on ${shortDate(w.date)}. A purchase is missing from the register, or an issue is wrong.`
     case 'no_meter': return `No meter reading at any fill for ${w.machines.map(m => m.name).join(', ')}, so ${w.machines.length === 1 ? 'its' : 'their'} consumption cannot be checked. Record the meter each time.`
-    case 'meter_backwards': return `${w.name}: the meter reads ${w.reading} on ${shortDate(w.date)}, lower than the ${w.previous} before it.`
+    case 'meter_backwards': return `${w.name}: the meter reads ${meterText(w.reading, w.meterUnit)} on ${shortDate(w.date)}, lower than the ${meterText(w.previous, w.meterUnit)} before it.`
     case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the diesel issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`
     case 'unlisted_machine': return `${litres(w.litres)} went to "${w.logbookMachine}" from the Fleet logbook, which is not on the machine list. Add it, or add that name to the right machine.`
   }
@@ -142,7 +167,7 @@ export function registerCsv(reg: FuelRegister) {
   const rows = reg.entries.map(r => {
     const change = r.entryType === 'issue' ? -r.litres : r.litres
     return [r.date, r.fuelType, ENTRY_LABEL[r.entryType], rowParty(r, machines), r.operator ?? '',
-      change > 0 ? change : '', change < 0 ? -change : '', r.balance, r.meterReading ?? '', r.rate ?? '', r.amount ?? '', r.cost ?? '',
+      change > 0 ? change : '', change < 0 ? -change : '', r.balance, meterText(r.meterReading, r.machineId ? machines.get(r.machineId)?.meterUnit : undefined), r.rate ?? '', r.amount ?? '', r.cost ?? '',
       r.entryType === 'adjustment' ? '' : r.remarks ?? '', r.recordedByName ?? '']
   })
   return [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')
@@ -202,7 +227,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
     { label: 'In (L)', w: 18, align: 'right', get: r => (r.entryType === 'issue' || r.litres < 0 ? '' : String(r.litres)) },
     { label: 'Out (L)', w: 18, align: 'right', get: r => (r.entryType === 'issue' ? String(r.litres) : r.litres < 0 ? String(-r.litres) : '') },
     { label: 'Balance (L)', w: 22, align: 'right', get: r => String(r.balance) },
-    { label: 'Meter', w: 18, align: 'right', get: r => (r.meterReading === null ? '' : String(r.meterReading)) },
+    { label: 'Meter', w: 18, align: 'right', get: r => meterText(r.meterReading, r.machineId ? machines.get(r.machineId)?.meterUnit : undefined).replace(' min', 'm').replace(' h ', 'h ') },
     { label: 'Amount / cost', w: 24, align: 'right', get: r => (r.amount !== null ? pdfRupees(r.amount) : r.cost !== null ? pdfRupees(r.cost) : '') },
     { label: 'Recorded by', w: 35, get: r => r.recordedByName ?? '' },
   ]

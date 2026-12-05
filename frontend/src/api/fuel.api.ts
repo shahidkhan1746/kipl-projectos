@@ -70,7 +70,7 @@ export interface MachineUse {
 
 export type FuelWarning =
   | { kind: 'negative_stock'; fuelType: FuelType; date: string; balance: number }
-  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number }
+  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number; meterUnit?: MeterUnit }
   | { kind: 'no_meter'; machines: { machineId: string; name: string; fills: number }[] }
   | { kind: 'unlisted_machine'; logbookMachine: string; litres: number }
   | { kind: 'unpriced_receipts'; fuelType: FuelType; count: number; litres: number }

@@ -91,6 +91,16 @@ export function signedLitres(e: Pick<LedgerInput, 'entryType' | 'litres'>) {
 }
 
 /** "JCB-01", "jcb 01" and "JCB01" are the same machine to a person typing them. */
+/**
+ * A meter reading as a person reads it: hour meters as the DG panel shows
+ * them, "1094 h 48 min" (stored as 1094.8 hours); odometers in km.
+ */
+export function meterText(v: number, unit: 'hours' | 'km') {
+  if (unit === 'km') return `${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })} km`
+  const total = Math.round(v * 60)
+  return `${Math.floor(total / 60).toLocaleString('en-IN')} h ${total % 60} min`
+}
+
 export const normaliseName = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
 /** The machine a logbook entry means, from the names each machine goes by. */
@@ -155,7 +165,7 @@ export interface MachineUse {
 
 export type FuelWarning =
   | { kind: 'negative_stock'; fuelType: FuelKind; date: string; balance: number }
-  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number }
+  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number; meterUnit: 'hours' | 'km' }
   /** Machines whose fills this period carry no meter reading at all, so their burn cannot be checked. */
   | { kind: 'no_meter'; machines: { machineId: string; name: string; fills: number }[] }
   | { kind: 'unlisted_machine'; logbookMachine: string; litres: number }
@@ -253,7 +263,7 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
     if (allowance) { meterRate = null; kmPerLitre = null }
     for (let i = 1; i < readings.length && !allowance; i++) {
       const prev = Number(readings[i - 1].entry.meterReading), cur = Number(readings[i].entry.meterReading)
-      if (cur < prev) warnings.push({ kind: 'meter_backwards', machineId: m.id, name: m.name, date: readings[i].entry.date, reading: cur, previous: prev })
+      if (cur < prev) warnings.push({ kind: 'meter_backwards', machineId: m.id, name: m.name, date: readings[i].entry.date, reading: cur, previous: prev, meterUnit: m.meterUnit })
     }
     const fillsWithoutMeter = mine.length - readings.length
     if (!allowance && mine.length && fillsWithoutMeter === mine.length) unmetered.push({ machineId: m.id, name: m.name, fills: mine.length })

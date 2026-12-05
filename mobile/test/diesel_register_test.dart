@@ -30,6 +30,7 @@ const _register = DieselState(
     FuelMachine(id: 'sany', name: 'Sany excavator', hired: true, ownerName: 'Wani Infra'),
     FuelMachine(id: 'roller', name: 'Road roller', hired: true, ownerName: 'Wani Infra'),
     FuelMachine(id: 'car', name: "Rinku's car", staff: true, ownerName: 'Rinku', operator: 'Rinku', meterUnit: 'km'),
+    FuelMachine(id: 'tipper', name: 'Tipper', meterUnit: 'km'),
   ],
   entries: [
     FuelEntryRow(id: 'e9', entryType: 'issue', date: '2026-11-23', litres: 50, balance: 300, machineId: 'jcb', operator: 'Yasir'),
@@ -182,6 +183,20 @@ void main() {
       expect(state.staffByPerson, {'Rinku': 20});
     });
 
+    test('hour meters read as the DG panel shows them, hours and minutes, to the minute', () {
+      expect(joinHours(1094, 48), 1094.8);
+      expect(splitHours(1094.8), (1094, 48));
+      for (var m = 0; m < 60; m++) {
+        expect(splitHours(joinHours(1094, m)), (1094, m));
+      }
+      expect(meterLabel(1094.8, km: false), '1094 h 48 min');
+      expect(meterLabel(41445, km: true), '41445 km');
+      expect(meterLabel(41445, km: null), '41445');
+      expect(describeWarnings([
+        {'kind': 'meter_backwards', 'name': 'DG set', 'date': '2026-12-05', 'reading': 1094.5, 'previous': '1094.80', 'meterUnit': 'hours'},
+      ]), ['DG set: meter reads 1094 h 30 min on 2026-12-05, lower than 1094 h 48 min before it.']);
+    });
+
     test('warnings are put in words', () {
       expect(describeWarnings([
         {'kind': 'negative_stock', 'fuelType': 'diesel', 'date': '2026-11-22', 'balance': -20},
@@ -329,6 +344,37 @@ void main() {
       await t.pumpAndSettle();
       await scrollTo(t, find.textContaining('given to Rinku this month'));
       expect(find.text('20 L given to Rinku this month for their own vehicle: a staff allowance, not machine work.'), findsOneWidget);
+    });
+
+    testWidgets('an hour meter is typed as run hours and minutes, like the DG panel', (t) async {
+      await settle(t, app());
+      await t.tap(find.text('JCB 3DX backhoe loader'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.text('Run hours'));
+      expect(find.text('Run hours'), findsOneWidget);
+      expect(find.text('Min'), findsOneWidget);
+      await t.enterText(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'e.g. 1094'), '1094');
+      await t.enterText(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '48'), '75');
+      await scrollTo(t, find.text('Save issue'));
+      await t.tap(find.text('Save issue'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.text('0 to 59'));
+      expect(find.text('0 to 59'), findsOneWidget);
+    });
+
+    testWidgets('switching from an hour meter to an odometer clears the reading', (t) async {
+      await settle(t, app());
+      await t.tap(find.text('JCB 3DX backhoe loader'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.text('Run hours'));
+      await t.enterText(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'e.g. 1094'), '1094');
+      await t.enterText(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '48'), '48');
+      await scrollTo(t, find.text('Tipper'));
+      await t.tap(find.text('Tipper'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.text('Odometer (km)'));
+      expect(fieldHolds(t, '1094'), isFalse);
+      expect(fieldHolds(t, '48'), isFalse);
     });
 
     testWidgets('people without field rights can look but not record', (t) async {

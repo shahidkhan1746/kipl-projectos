@@ -6,7 +6,7 @@ import { User } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
 import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
-import { MachineInput, matchLogbookName, normaliseName, runLedger, summarise } from './fuel-math'
+import { MachineInput, matchLogbookName, meterText, normaliseName, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
 
 /** Today on site. The server runs in UTC; a fill at 2 a.m. in Srinagar belongs to that day. */
@@ -176,6 +176,11 @@ export class FuelService {
     const machine = dto.machineId ? await this.machines.findOne({ where: { id: dto.machineId, projectId: dto.projectId } }) : null
     if (!machine) throw new BadRequestException('Choose the machine the fuel went into')
     if (!machine.active) throw new BadRequestException(`${machine.name} is marked as no longer on site`)
+    // Two decimal places are for hour meters, to keep their minutes; an odometer reads to 0.1 km at most.
+    const reading = n(dto.meterReading)
+    if (reading !== null && machine.meterUnit === 'km' && Math.abs(reading * 10 - Math.round(reading * 10)) > 1e-6) {
+      throw new BadRequestException('An odometer reading takes at most one decimal place')
+    }
     return {
       ...base, fuelType: machine.fuelType, litres, machineId: machine.id,
       operator: text(dto.operator) ?? machine.operator, meterReading: n(dto.meterReading),
@@ -244,7 +249,10 @@ export class FuelService {
         const mine = rows.filter(r => r.machineId === saved.machineId && r.entry.entryType === 'issue' && n(r.entry.meterReading) !== null)
         const at = mine.findIndex(r => r.entry.id === saved.id)
         const previous = at > 0 ? Number(mine[at - 1].entry.meterReading) : null
-        if (previous !== null && reading < previous) warnings.push({ kind: 'meter_backwards', message: `The meter reading ${reading} is lower than the last one, ${previous}. Check the reading, or note it if the meter was changed.` })
+        if (previous !== null && reading < previous) {
+          const unit = machines.find(m => m.id === saved.machineId)?.meterUnit ?? 'hours'
+          warnings.push({ kind: 'meter_backwards', message: `The meter reading ${meterText(reading, unit)} is lower than the last one, ${meterText(previous, unit)}. Check the reading, or note it if the meter was changed.` })
+        }
       }
     }
     return warnings
