@@ -6,7 +6,7 @@ import { User } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
 import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
-import { MachineInput, matchLogbookName, meterText, normaliseName, runLedger, summarise } from './fuel-math'
+import { GENERATOR, MachineInput, matchLogbookName, meterText, normaliseName, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
 
 /** Today on site. The server runs in UTC; a fill at 2 a.m. in Srinagar belongs to that day. */
@@ -25,7 +25,7 @@ const serialisePayment = (e: FuelSupplierEntry) => ({ ...e, amount: Number(e.amo
 const rupees = (v: number) => `Rs ${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 const machineInput = (m: FuelMachine): MachineInput => ({
   id: m.id, name: m.name, ownership: m.ownership, ownerName: m.ownerName, operator: m.operator,
-  fuelType: m.fuelType, meterUnit: m.meterUnit, logbookNames: m.logbookNames, active: m.active,
+  fuelType: m.fuelType, meterUnit: m.meterUnit, meterMinutes: m.meterMinutes === true, logbookNames: m.logbookNames, active: m.active,
 })
 const litresText = (l: number) => `${l.toLocaleString('en-IN', { maximumFractionDigits: 2 })} L`
 /**
@@ -81,7 +81,7 @@ export class FuelService {
         )
       : null
     return {
-      from, to, today: siteToday(), machines, suppliers: suppliers.map(serialiseSupplier), pump,
+      from, to, today: siteToday(), machines: machines.map(m => ({ ...m, meterMinutes: m.meterUnit === 'hours' && m.meterMinutes === true })), suppliers: suppliers.map(serialiseSupplier), pump,
       entries: rows.filter(r => r.entry.date >= from && r.entry.date <= to)
         .map(r => ({ ...r.entry, machineId: r.machineId, balance: r.balance, cost: r.cost, averageRate: r.averageRate })),
       summary,
@@ -250,8 +250,9 @@ export class FuelService {
         const at = mine.findIndex(r => r.entry.id === saved.id)
         const previous = at > 0 ? Number(mine[at - 1].entry.meterReading) : null
         if (previous !== null && reading < previous) {
-          const unit = machines.find(m => m.id === saved.machineId)?.meterUnit ?? 'hours'
-          warnings.push({ kind: 'meter_backwards', message: `The meter reading ${meterText(reading, unit)} is lower than the last one, ${meterText(previous, unit)}. Check the reading, or note it if the meter was changed.` })
+          const m = machines.find(x => x.id === saved.machineId)
+          const unit = m?.meterUnit ?? 'hours', minutes = m?.meterMinutes === true
+          warnings.push({ kind: 'meter_backwards', message: `The meter reading ${meterText(reading, unit, minutes)} is lower than the last one, ${meterText(previous, unit, minutes)}. Check the reading, or note it if the meter was changed.` })
         }
       }
     }
@@ -337,10 +338,16 @@ export class FuelService {
       if (!found.length) throw new BadRequestException('That asset is not in this project\'s register')
     }
     const owned = dto.ownership === 'owned'
+    // Hours and minutes is for an hour meter only. Not sent (an older screen):
+    // keep what the machine had; a new machine follows its name, so a DG set
+    // or generator reads hours and minutes and an excavator decimal hours.
+    const before = id ? others.find(m => m.id === id) : undefined
+    const meterMinutes = dto.meterUnit === 'hours'
+      && (dto.meterMinutes ?? (before && before.meterMinutes !== null ? before.meterMinutes : GENERATOR.test(`${name} ${dto.kind ?? ''}`)))
     return {
       projectId: dto.projectId, name, kind: text(dto.kind), ownership: dto.ownership,
       ownerName: owned ? null : text(dto.ownerName), assetId: owned ? dto.assetId ?? null : null,
-      operator: text(dto.operator), fuelType: dto.fuelType, meterUnit: dto.meterUnit,
+      operator: text(dto.operator), fuelType: dto.fuelType, meterUnit: dto.meterUnit, meterMinutes,
       logbookNames: text(dto.logbookNames), active: dto.active ?? true,
     }
   }

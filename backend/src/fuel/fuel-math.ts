@@ -36,6 +36,8 @@ export interface MachineInput {
   operator?: string | null
   fuelType: FuelKind
   meterUnit: 'hours' | 'km'
+  /** An hour meter read in hours and minutes (the DG panel); otherwise decimal hours. */
+  meterMinutes?: boolean
   logbookNames?: string | null
   active?: boolean
 }
@@ -92,14 +94,19 @@ export function signedLitres(e: Pick<LedgerInput, 'entryType' | 'litres'>) {
 
 /** "JCB-01", "jcb 01" and "JCB01" are the same machine to a person typing them. */
 /**
- * A meter reading as a person reads it: hour meters as the DG panel shows
- * them, "1094 h 48 min" (stored as 1094.8 hours); odometers in km.
+ * A meter reading as the meter shows it: the DG panel in hours and minutes,
+ * "1,094 h 48 min" (stored as 1094.8 hours); other hour meters in decimal
+ * hours, "7,644.5 h"; odometers in km.
  */
-export function meterText(v: number, unit: 'hours' | 'km') {
+export function meterText(v: number, unit: 'hours' | 'km', minutes = false) {
   if (unit === 'km') return `${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })} km`
+  if (!minutes) return `${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })} h`
   const total = Math.round(v * 60)
   return `${Math.floor(total / 60).toLocaleString('en-IN')} h ${total % 60} min`
 }
+
+/** A generator's panel reads hours and minutes: DG set, genset, generator. */
+export const GENERATOR = /\b(dg|d\.g|gen-?sets?|generators?)\b/i
 
 export const normaliseName = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
@@ -142,6 +149,8 @@ export interface MachineUse {
   operator: string | null
   fuelType: FuelKind
   meterUnit: 'hours' | 'km'
+  /** Its hour meter reads hours and minutes, so readings are shown that way. */
+  meterMinutes: boolean
   litres: number
   cost: number | null
   fills: number
@@ -165,7 +174,7 @@ export interface MachineUse {
 
 export type FuelWarning =
   | { kind: 'negative_stock'; fuelType: FuelKind; date: string; balance: number }
-  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number; meterUnit: 'hours' | 'km' }
+  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number; meterUnit: 'hours' | 'km'; meterMinutes: boolean }
   /** Machines whose fills this period carry no meter reading at all, so their burn cannot be checked. */
   | { kind: 'no_meter'; machines: { machineId: string; name: string; fills: number }[] }
   | { kind: 'unlisted_machine'; logbookMachine: string; litres: number }
@@ -263,14 +272,14 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
     if (allowance) { meterRate = null; kmPerLitre = null }
     for (let i = 1; i < readings.length && !allowance; i++) {
       const prev = Number(readings[i - 1].entry.meterReading), cur = Number(readings[i].entry.meterReading)
-      if (cur < prev) warnings.push({ kind: 'meter_backwards', machineId: m.id, name: m.name, date: readings[i].entry.date, reading: cur, previous: prev, meterUnit: m.meterUnit })
+      if (cur < prev) warnings.push({ kind: 'meter_backwards', machineId: m.id, name: m.name, date: readings[i].entry.date, reading: cur, previous: prev, meterUnit: m.meterUnit, meterMinutes: m.meterUnit === 'hours' && m.meterMinutes === true })
     }
     const fillsWithoutMeter = mine.length - readings.length
     if (!allowance && mine.length && fillsWithoutMeter === mine.length) unmetered.push({ machineId: m.id, name: m.name, fills: mine.length })
     const allReadings = rows.filter(r => r.machineId === m.id && r.entry.entryType === 'issue' && num(r.entry.meterReading) !== null && r.entry.date <= to)
     used.push({
       machineId: m.id, name: m.name, ownership: m.ownership, ownerName: m.ownerName ?? null, operator: m.operator ?? null,
-      fuelType: m.fuelType, meterUnit: m.meterUnit,
+      fuelType: m.fuelType, meterUnit: m.meterUnit, meterMinutes: m.meterUnit === 'hours' && m.meterMinutes === true,
       litres,
       cost: !mine.length ? 0 : costs.every(c => c !== null) ? round(costs.reduce((s, c) => s + (c ?? 0), 0)) : null,
       fills: mine.length, fillsWithoutMeter,

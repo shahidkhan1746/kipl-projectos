@@ -48,6 +48,13 @@ export class FuelMachine extends BaseEntity {
   /** What its meter counts: engine hours for plant, km for vehicles. */
   @Column({ name: 'meter_unit', type: 'varchar', length: 10, default: 'hours' }) meterUnit: MeterUnit
   /**
+   * An hour meter that reads hours and minutes, like the DG set's panel
+   * ("Run Hrs: 1094 hrs 48 min"), so it is entered that way. Other hour
+   * meters (the excavators', the JCB's) read decimal hours, 7644.5, and are
+   * entered as they read. Null only until the boot migration has set it.
+   */
+  @Column({ name: 'meter_minutes', type: 'boolean', nullable: true }) meterMinutes: boolean | null
+  /**
    * The names this machine goes by in the Fleet logbook, comma-separated
    * ("PC210, Poclain"). The logbook's machine ID is typed by hand, so diesel
    * entered there is matched to a machine through these.

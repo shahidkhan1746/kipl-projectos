@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { FuelMachine, FuelRegister, FuelRow, PumpAccount } from '@/api/fuel.api'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, joinHours, meterText, splitHours } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, joinHours, meterKind, meterText, splitHours } from './dieselRegister'
 
 const machine = (over: Partial<FuelMachine>): FuelMachine => ({
   id: 'pc210', projectId: 'p', name: 'Komatsu PC210 excavator', kind: 'Excavator', ownership: 'owned', ownerName: null, assetId: null,
-  operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210', active: true, ...over,
+  operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', meterMinutes: false, logbookNames: 'PC210', active: true, ...over,
 })
 const machines = [machine({}), machine({ id: 'sany', name: 'Sany excavator', ownership: 'hired', ownerName: 'Wani Infra', operator: null }),
-  machine({ id: 'car', name: "Rinku's car", kind: 'Car', ownership: 'staff', ownerName: 'Rinku', meterUnit: 'km', logbookNames: null })]
+  machine({ id: 'car', name: "Rinku's car", kind: 'Car', ownership: 'staff', ownerName: 'Rinku', meterUnit: 'km', logbookNames: null }),
+  machine({ id: 'dg', name: 'Mahindra Powerol DG set', kind: 'DG set', operator: null, meterMinutes: true, logbookNames: 'DG' })]
 const row = (over: Partial<FuelRow>): FuelRow => ({
   id: Math.random().toString(36), projectId: 'p', entryType: 'issue', fuelType: 'diesel', date: '2026-11-22', litres: 200,
   rate: null, amount: null, supplier: null, billNo: null, machineId: 'pc210', operator: 'Rinku', meterReading: null,
@@ -159,25 +160,43 @@ describe('staff allowances', () => {
   })
 })
 
-describe('hour meters in hours and minutes', () => {
+describe('meters as they read: the DG in hours and minutes, the excavators in decimal hours, vehicles in km', () => {
+  const DG = { meterUnit: 'hours', meterMinutes: true } as const
+  const EXCAVATOR = { meterUnit: 'hours', meterMinutes: false } as const
   it('reads the DG panel\'s "1094 hrs 48 min" as 1094.8 hours, and every minute back again', () => {
     expect(joinHours(1094, 48)).toBe(1094.8)
     expect(splitHours(1094.8)).toEqual({ hours: 1094, minutes: 48 })
     for (let m = 0; m < 60; m++) expect(splitHours(joinHours(1094, m))).toEqual({ hours: 1094, minutes: m })
-    expect(meterText(1094.8, 'hours')).toBe('1,094 h 48 min')
-    expect(meterText(41445, 'km')).toBe('41,445 km')
-    expect(meterText(null, 'hours')).toBe('')
+    expect(meterText(1094.8, DG)).toBe('1,094 h 48 min')
+    expect(meterText(null, DG)).toBe('')
+  })
+
+  it("shows an excavator's hour meter as it reads, 7644.5, never as minutes", () => {
+    expect(meterText(7644.5, EXCAVATOR)).toBe('7,644.5 h')
+    expect(meterText(7644, EXCAVATOR)).toBe('7,644 h')
+    expect(meterText(41445, { meterUnit: 'km' })).toBe('41,445 km')
     // A logbook vehicle not on the machine list: its unit is not known, so the number stays as it is.
     expect(meterText(41445, undefined)).toBe('41,445')
   })
 
-  it('words a meter going backwards in hours and minutes', () => {
-    expect(describeWarning({ kind: 'meter_backwards', machineId: 'dg', name: 'DG set', date: '2026-12-05', reading: 1094.5, previous: 1094.8, meterUnit: 'hours' }))
-      .toBe('DG set: the meter reads 1,094 h 30 min on 05 Dec, lower than the 1,094 h 48 min before it.')
+  it('tells the three kinds of meter apart; hours and minutes means nothing on an odometer', () => {
+    expect(meterKind(DG)).toBe('hm')
+    expect(meterKind(EXCAVATOR)).toBe('hours')
+    expect(meterKind({ meterUnit: 'hours', meterMinutes: null })).toBe('hours')
+    expect(meterKind({ meterUnit: 'km', meterMinutes: true })).toBe('km')
   })
 
-  it('writes hour meter readings in the spreadsheet as the panel shows them', () => {
-    const reg = register([row({ litres: 30, balance: 570, meterReading: 1094.8 })])
-    expect(registerCsv(reg).split('\r\n')[1]).toContain('"1,094 h 48 min"')
+  it('words a meter going backwards the way that meter reads', () => {
+    expect(describeWarning({ kind: 'meter_backwards', machineId: 'dg', name: 'DG set', date: '2026-12-05', reading: 1094.5, previous: 1094.8, meterUnit: 'hours', meterMinutes: true }))
+      .toBe('DG set: the meter reads 1,094 h 30 min on 05 Dec, lower than the 1,094 h 48 min before it.')
+    expect(describeWarning({ kind: 'meter_backwards', machineId: 'pc210', name: 'Komatsu', date: '2026-12-05', reading: 7640, previous: 7644.5, meterUnit: 'hours', meterMinutes: false }))
+      .toBe('Komatsu: the meter reads 7,640 h on 05 Dec, lower than the 7,644.5 h before it.')
+  })
+
+  it('writes each reading in the spreadsheet the way its meter reads', () => {
+    const reg = register([row({ litres: 30, balance: 570, machineId: 'dg', meterReading: 1094.8 }), row({ litres: 40, balance: 530, meterReading: 7644.5 })])
+    const lines = registerCsv(reg).split('\r\n')
+    expect(lines[1]).toContain('"1,094 h 48 min"')
+    expect(lines[2]).toContain('"7,644.5 h"')
   })
 })

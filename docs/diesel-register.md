@@ -23,7 +23,7 @@ Each machine is owned or hired. A hired machine must name its hire firm. Diesel 
 | Sany excavator | Hired, Wani Infra | — |
 | Road roller | Hired, Wani Infra | — |
 
-Managers add or edit machines with the **Machines** button. "Names used in the Fleet logbook" lists what people type as the machine ID in the logbook (for example `PC210, Poclain`).
+Managers add or edit machines with the **Machines** button, including how each machine's meter reads (see "Meter readings"). "Names used in the Fleet logbook" lists what people type as the machine ID in the logbook (for example `PC210, Poclain`).
 
 ## The Fleet logbook
 
@@ -40,7 +40,13 @@ Record each fill in one place only. If the same fill is recorded both ways, the 
 
 ## Meter readings
 
-Hour meters are entered as the panel shows them: the DG set's controller reads "Run Hrs: 1094 hrs 48 min", so the form asks for run hours (1094) and minutes (48), never a decimal. Typing minutes after a decimal point was the easy mistake: 1094.48 is 1094 hours 29 minutes, not 48. The register keeps the reading as decimal hours to two places, which holds every minute exactly, and shows it back as "1,094 h 48 min" on the page, the PDF, the spreadsheet and the app. Odometer vehicles are entered and shown in km.
+Each meter is entered the way it reads:
+
+- **The DG set** reads hours and minutes: its controller shows "Run Hrs: 1094 hrs 48 min", so the form asks for run hours (1094) and minutes (48), never a decimal. Typing the minutes after a decimal point was the easy mistake: 1094.48 is 1094 hours 29 minutes, not 48. The reading is kept as decimal hours to two places, which holds every minute exactly, and shown back as "1,094 h 48 min".
+- **The excavators, the JCB and the roller** have hour meters that read decimal hours, 7644.5, so they are entered in one box as they read, to one decimal, and shown as "7,644.5 h".
+- **Tippers and other vehicles** are on the odometer, entered and shown in km.
+
+Which way an hour meter reads is set per machine under **Machines** ("Hour meter, decimal" or "Hour meter in hours and minutes (DG panel)"). A new machine whose name or type says DG, genset or generator starts on hours and minutes; other plant on decimal hours. Readings show the same way on the page, the PDF, the spreadsheet and the app.
 
 ## Two in a day
 
@@ -76,6 +82,7 @@ Record: super admin, admin, project manager, engineer, supervisor (the Fleet log
 ## Rollout
 
 - `backend/migrations/2026-11-23a-fuel-register.sql` creates `fuel_machines` and `fuel_entries` (additive, idempotent).
+- `2026-12-07-fuel-meter-minutes-dg-only.sql` adds `meter_minutes` to `fuel_machines` and sets it once per machine: on for the DG set (any DG, genset or generator on an hour meter), off for the rest.
 - `2026-11-23b-fuel-register-opening.sql` adds the five machines and the spreadsheet's entries for 20–23 Nov 2026, once (fixed ids, only if absent): 20 L opening, 400 L and 600 L purchased with no rate recorded, 720 L issued, leaving 300 L. Anything after the import is entered in the app.
 
 ## Verification

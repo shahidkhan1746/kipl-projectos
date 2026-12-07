@@ -212,6 +212,37 @@ describe('FuelService staff vehicles', () => {
   })
 })
 
+describe('FuelService hour meters: the DG in hours and minutes, the rest decimal', () => {
+  const machine = (over: any) => ({ projectId: PROJECT, ownership: 'owned', fuelType: 'diesel', meterUnit: 'hours', ...over } as any)
+
+  it('reads a new DG set in hours and minutes, and a new excavator in decimal hours, from the name', async () => {
+    const { service } = setup()
+    expect((await service.createMachine(machine({ name: 'Mahindra Powerol DG set' }), user)).meterMinutes).toBe(true)
+    expect((await service.createMachine(machine({ name: 'Second one', kind: 'Generator' }), user)).meterMinutes).toBe(true)
+    expect((await service.createMachine(machine({ name: 'Tata Hitachi excavator' }), user)).meterMinutes).toBe(false)
+    // Hours and minutes means nothing on an odometer, even if asked for.
+    expect((await service.createMachine(machine({ name: 'Tipper 2', meterUnit: 'km', meterMinutes: true }), user)).meterMinutes).toBe(false)
+  })
+
+  it('keeps the setting chosen by hand, and keeps it when an older screen leaves it out', async () => {
+    const { service } = setup()
+    const dg = await service.createMachine(machine({ name: 'DG set' }), user)
+    expect((await service.updateMachine(dg.id!, machine({ name: 'DG set', meterMinutes: false }), user)).meterMinutes).toBe(false)
+    expect((await service.updateMachine(dg.id!, machine({ name: 'DG set', operator: 'Yasir' }), user)).meterMinutes).toBe(false)
+    expect((await service.updateMachine('pc210', machine({ name: 'Komatsu PC210 excavator', meterMinutes: true }), user)).meterMinutes).toBe(true)
+  })
+
+  it('lists every machine with a yes or no, and words a backwards excavator meter in decimal hours', async () => {
+    const { service } = setup()
+    await service.createEntry({ projectId: PROJECT, entryType: 'receipt', date: '2026-11-21', litres: 400 } as any, user)
+    await service.createEntry(issue({ date: '2026-11-21', meterReading: 7644.5 }), user)
+    const { warnings } = await service.createEntry(issue({ date: '2026-11-22', litres: 40, meterReading: 7640 }), user)
+    expect(warnings.find(w => w.kind === 'meter_backwards')?.message).toContain('7,640 h is lower than the last one, 7,644.5 h')
+    const reg = await service.register({ projectId: PROJECT, from: '2026-11-01', to: '2026-11-30' } as any, user)
+    expect(reg.machines.map(m => m.meterMinutes)).toEqual([false, false, false])
+  })
+})
+
 describe('FuelService pump account', () => {
   const receipt = (over: any = {}) => ({ projectId: PROJECT, entryType: 'receipt', date: '2026-11-25', litres: 600, ...over } as any)
   const payment = (over: any = {}) => ({ projectId: PROJECT, date: '2026-11-25', amount: 500000, mode: 'NEFT', reference: '814629437', ...over } as any)

@@ -9,7 +9,7 @@ import { fuelApi } from '@/api/fuel.api'
 import { PAYMENT_MODES } from '@/api/fuel.api'
 import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, MachineUse, Ownership, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
 import { localToday } from '../assets/assetHelpers'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, joinHours, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, joinHours, meterKind, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
 import type { CoverLevel } from './dieselRegister'
 import { AdvanceTrend, StockGauge, StockTrend } from './DieselCharts'
 import './DieselRegister.css'
@@ -157,7 +157,7 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
                 <td className="dz-num dz-in">{out ? '' : litres(r.litres)}</td>
                 <td className="dz-num dz-out">{out ? litres(Math.abs(r.litres)) : ''}</td>
                 <td className="dz-num dz-balance">{litres(r.balance)}</td>
-                <td className="dz-num dz-nowrap">{meterText(r.meterReading, r.machineId ? machines.get(r.machineId)?.meterUnit : undefined)}</td>
+                <td className="dz-num dz-nowrap">{meterText(r.meterReading, r.machineId ? machines.get(r.machineId) : undefined)}</td>
                 <td className="dz-num">{r.amount !== null ? rupees(r.amount) : r.cost !== null ? <span title="At the average purchase rate">{rupees(r.cost)}</span> : ''}</td>
                 <td>{r.recordedByName || '—'}</td>
                 {canManage && <td className="dz-nowrap dz-row-actions">
@@ -227,7 +227,7 @@ function MachineCard({ m, share }: { m: MachineUse; share: number }) {
     <div className="dz-share dz-depth" title={`${Math.round(share * 100)}% of the month's diesel`}><span style={{ width: `${Math.min(100, Math.round(share * 100))}%` }} /></div>
     <dl className="dz-mcard-stats dz-depth">
       <div><dt>Burn</dt><dd className={rate.value === 'Not known' ? 'dz-muted' : ''}>{rate.value}</dd></div>
-      <div><dt>Last meter</dt><dd>{m.lastMeter === null ? '—' : meterText(m.lastMeter, m.meterUnit)}</dd></div>
+      <div><dt>Last meter</dt><dd>{m.lastMeter === null ? '—' : meterText(m.lastMeter, m)}</dd></div>
       <div><dt>Cost</dt><dd>{m.fills ? (m.cost === null ? <span className="dz-muted">Needs rates</span> : rupees(m.cost)) : '—'}</dd></div>
     </dl>
     <small className="dz-mcard-basis dz-depth">{rate.basis}</small>
@@ -383,8 +383,9 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const [operator, setOperator] = useState(row?.operator ?? '')
   const [qty, setQty] = useState(row ? String(Math.abs(row.litres)) : '')
   const [direction, setDirection] = useState<'more' | 'less'>(row && row.litres < 0 ? 'less' : 'more')
-  // Hour meters are typed as the DG panel shows them: whole hours, then minutes.
-  const startOnHours = row?.meterReading != null && reg.machines.find(m => m.id === row.machineId)?.meterUnit !== 'km' ? splitHours(row.meterReading) : null
+  // Each meter is typed as it reads: the DG panel in whole hours, then minutes;
+  // the excavators' hour meters in decimal hours (7644.5); odometers in km.
+  const startOnHours = row?.meterReading != null && meterKind(reg.machines.find(m => m.id === row.machineId)) === 'hm' ? splitHours(row.meterReading) : null
   const [meter, setMeter] = useState(row?.meterReading != null ? String(startOnHours ? startOnHours.hours : row.meterReading) : '')
   const [meterMin, setMeterMin] = useState(startOnHours ? String(startOnHours.minutes) : '')
   const [noMeter, setNoMeter] = useState(!!row && kind === 'issue' && row.meterReading === null)
@@ -404,11 +405,14 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const [amount, setAmount] = useState(row?.amount !== null && row?.amount !== undefined ? String(row.amount) : '')
   const [billNo, setBillNo] = useState(row?.billNo ?? '')
   const [remarks, setRemarks] = useState(row?.remarks ?? '')
-  const hourMeter = machine?.meterUnit !== 'km'
+  const meterIs = machine ? meterKind(machine) : 'hours'
   const minutesNum = meterMin === '' ? 0 : Number(meterMin)
-  const meterBad = !hourMeter || meter === '' ? null
-    : !Number.isInteger(Number(meter)) ? 'Whole hours here; the minutes go in the next box'
-      : !Number.isInteger(minutesNum) || minutesNum < 0 || minutesNum > 59 ? 'Minutes are 0 to 59' : null
+  const tenths = (v: number) => Math.abs(v * 10 - Math.round(v * 10)) < 1e-6
+  const meterBad = meter === '' ? null
+    : meterIs === 'hm'
+      ? !Number.isInteger(Number(meter)) ? 'Whole hours here; the minutes go in the next box'
+        : !Number.isInteger(minutesNum) || minutesNum < 0 || minutesNum > 59 ? 'Minutes are 0 to 59' : null
+      : !tenths(Number(meter)) ? (meterIs === 'km' ? 'The odometer reads to one decimal at most' : 'The hour meter reads to one decimal, e.g. 7644.5') : null
   const staffVehicle = machine?.ownership === 'staff'
   const litresNum = Number(qty)
   const autoAmount = kind === 'receipt' && rate && qty && !amount ? Math.round(Number(rate) * litresNum) : null
@@ -419,7 +423,7 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         projectId, entryType: kind, date, fuelType: machine?.fuelType ?? 'diesel',
         litres: kind === 'adjustment' && direction === 'less' ? -litresNum : litresNum,
         remarks: remarks.trim() || null,
-        ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || staffVehicle || meter === '' ? null : hourMeter ? joinHours(Number(meter), minutesNum) : Number(meter) } : {}),
+        ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || staffVehicle || meter === '' ? null : meterIs === 'hm' ? joinHours(Number(meter), minutesNum) : Number(meter) } : {}),
         ...(kind === 'receipt' ? {
           rate: rate === '' ? null : Number(rate), amount: amount === '' ? null : Number(amount), billNo: billNo.trim() || null,
           supplierId: chosen?.id ?? null, supplier: chosen ? null : supplier.trim() || null,
@@ -449,8 +453,8 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         <legend>Machine *</legend>
         <div>{active.map(m => <label key={m.id} className={machineId === m.id ? 'is-on' : ''}>
           <input type="radio" name="machine" value={m.id} checked={machineId === m.id} onChange={() => {
-            // From an hour meter to an odometer or back: a reading typed for one is wrong for the other.
-            if ((machine?.meterUnit ?? 'hours') !== m.meterUnit) { setMeter(''); setMeterMin('') }
+            // A reading typed for one kind of meter is wrong for another: hours and minutes, decimal hours, km.
+            if ((machine ? meterKind(machine) : 'hours') !== meterKind(m)) { setMeter(''); setMeterMin('') }
             setMachineId(m.id); if (!row) setOperator(m.operator ?? '')
           }} />
           <strong>{m.name}</strong><small>{m.ownership === 'hired' ? `Hired · ${m.ownerName}` : m.ownership === 'staff' ? `Staff allowance · ${m.ownerName}` : `Own${m.operator ? ` · ${m.operator}` : ''}`}</small>
@@ -462,13 +466,14 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         <label>{kind === 'adjustment' ? 'By how many litres *' : 'Litres *'}<input inputMode="decimal" type="number" min="0.1" step="0.1" required value={qty} onChange={e => setQty(e.target.value)} /></label>
         {kind === 'issue' && <>
           <label>Operator<input value={operator} maxLength={120} onChange={e => setOperator(e.target.value)} placeholder={machine?.operator ?? 'Who took the diesel'} /></label>
-          {!staffVehicle && (hourMeter
+          {!staffVehicle && (meterIs === 'hm'
             ? <div className="dz-meter-hm">
-                <label>Run hours {noMeter ? '' : '*'}<input inputMode="numeric" type="number" min="0" step="1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder={machine ? 'e.g. 1094' : 'Choose the machine first'} /></label>
+                <label>Run hours {noMeter ? '' : '*'}<input inputMode="numeric" type="number" min="0" step="1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder="e.g. 1094" /></label>
                 <label>Min<input inputMode="numeric" type="number" min="0" max="59" step="1" value={meterMin} disabled={noMeter} onChange={e => setMeterMin(e.target.value)} placeholder="48" /></label>
                 <small className={meterBad && !noMeter ? 'dz-field-error' : ''}>{meterBad && !noMeter ? meterBad : 'As the panel shows it: Run Hrs, hours and minutes'}</small>
               </div>
-            : <label>Odometer (km) {noMeter ? '' : '*'}<input inputMode="decimal" type="number" min="0" step="0.1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder="Reading when filled" /></label>)}
+            : <label>{meterIs === 'km' ? 'Odometer (km)' : 'Hour meter (hours)'} {noMeter ? '' : '*'}<input inputMode="decimal" type="number" min="0" step="0.1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder={!machine ? 'Choose the machine first' : meterIs === 'km' ? 'Reading when filled' : 'e.g. 7644.5'} />
+                {meterBad && !noMeter && <small className="dz-field-error">{meterBad}</small>}</label>)}
         </>}
         {kind === 'receipt' && <>
           <label>Rate (₹ per litre)<input inputMode="decimal" type="number" min="0" step="0.01" value={rate} onChange={e => setRate(e.target.value)} /></label>
@@ -509,20 +514,28 @@ function VoidDialog({ row, projectId, onClose, onSaved }: { row: FuelRow; projec
   </Modal>
 }
 
-const BLANK_MACHINE = (projectId: string): FuelMachineWrite => ({ projectId, name: '', kind: '', ownership: 'owned', ownerName: '', operator: '', fuelType: 'diesel', meterUnit: 'hours', logbookNames: '', active: true })
+const BLANK_MACHINE = (projectId: string): FuelMachineWrite => ({ projectId, name: '', kind: '', ownership: 'owned', ownerName: '', operator: '', fuelType: 'diesel', meterUnit: 'hours', meterMinutes: false, logbookNames: '', active: true })
 
 /** Road vehicles run on an odometer; plant (tractors included) on an hour meter. */
 const ROAD_VEHICLE = /\b(tippers?|dumpers?|trucks?|tankers?|cars?|jeeps?|pick-?ups?|bolero|bikes?|scooty|scooters?)\b/i
+/** A generator's panel reads hours and minutes; the excavators' hour meters read decimal hours. */
+const GENERATOR = /\b(dg|d\.g|gen-?sets?|generators?)\b/i
+const METER_CHOICE = { hours: { meterUnit: 'hours', meterMinutes: false }, hm: { meterUnit: 'hours', meterMinutes: true }, km: { meterUnit: 'km', meterMinutes: false } } as const
 
 function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: FuelMachine[]; projectId: string; onClose: () => void; onSaved: () => void }) {
   const [editing, setEditing] = useState<{ id: string | null; values: FuelMachineWrite; meterChosen?: boolean } | null>(null)
   const set = <K extends keyof FuelMachineWrite>(k: K, v: FuelMachineWrite[K]) => setEditing(e => {
     if (!e) return e
     const values = { ...e.values, [k]: v }
-    // A new tipper, truck or car gets the odometer, unless the meter was picked by hand.
-    if (!e.id && !e.meterChosen && (k === 'name' || k === 'kind')) values.meterUnit = ROAD_VEHICLE.test(`${values.name} ${values.kind ?? ''}`) ? 'km' : 'hours'
-    return { ...e, values, meterChosen: e.meterChosen || k === 'meterUnit' }
+    // A new tipper, truck or car gets the odometer, a DG set hours and minutes,
+    // anything else decimal hours, unless the meter was picked by hand.
+    if (!e.id && !e.meterChosen && (k === 'name' || k === 'kind')) {
+      const said = `${values.name} ${values.kind ?? ''}`
+      Object.assign(values, METER_CHOICE[ROAD_VEHICLE.test(said) ? 'km' : GENERATOR.test(said) ? 'hm' : 'hours'])
+    }
+    return { ...e, values }
   })
+  const pickMeter = (choice: keyof typeof METER_CHOICE) => setEditing(e => e && { ...e, values: { ...e.values, ...METER_CHOICE[choice] }, meterChosen: true })
   const mutation = useMutation({
     mutationFn: async () => {
       const v = editing!.values
@@ -537,9 +550,9 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
       ? <div className="dz-form-footer"><button onClick={() => setEditing(null)} disabled={mutation.isPending}>Back</button><button className="dz-primary" disabled={!v?.name.trim() || (v.ownership !== 'owned' && !v.ownerName?.trim()) || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Saving…' : 'Save machine'}</button></div>
       : <div className="dz-form-footer"><button onClick={onClose}>Close</button><button className="dz-primary" onClick={() => setEditing({ id: null, values: BLANK_MACHINE(projectId) })}><Plus size={15} />Add machine</button></div>}>
     {!editing ? <ul className="dz-machine-list">{machines.map(m => <li key={m.id} className={m.active ? '' : 'is-off'}>
-      <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : m.ownership === 'staff' ? `${m.ownerName}'s own vehicle (staff allowance)` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', m.meterUnit === 'km' ? 'Odometer' : 'Hour meter', !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
+      <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : m.ownership === 'staff' ? `${m.ownerName}'s own vehicle (staff allowance)` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', m.meterUnit === 'km' ? 'Odometer' : m.meterMinutes ? 'Hour meter in hours and minutes' : 'Hour meter', !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
         {m.logbookNames && <small>Logbook names: {m.logbookNames}</small>}</div>
-      <button onClick={() => setEditing({ id: m.id, values: { projectId, name: m.name, kind: m.kind ?? '', ownership: m.ownership, ownerName: m.ownerName ?? '', assetId: m.assetId, operator: m.operator ?? '', fuelType: m.fuelType, meterUnit: m.meterUnit, logbookNames: m.logbookNames ?? '', active: m.active } })}>Edit</button>
+      <button onClick={() => setEditing({ id: m.id, values: { projectId, name: m.name, kind: m.kind ?? '', ownership: m.ownership, ownerName: m.ownerName ?? '', assetId: m.assetId, operator: m.operator ?? '', fuelType: m.fuelType, meterUnit: m.meterUnit, meterMinutes: m.meterUnit === 'hours' && m.meterMinutes === true, logbookNames: m.logbookNames ?? '', active: m.active } })}>Edit</button>
     </li>)}</ul>
       : <div className="dz-form">
         <div className="dz-grid">
@@ -550,7 +563,11 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
           {v!.ownership === 'staff' && <label>Staff member *<input value={v!.ownerName ?? ''} maxLength={160} onChange={e => set('ownerName', e.target.value)} placeholder="e.g. Rinku" /></label>}
           <label>Regular operator<input value={v!.operator ?? ''} maxLength={120} onChange={e => set('operator', e.target.value)} /></label>
           <label>Fuel<select value={v!.fuelType} onChange={e => set('fuelType', e.target.value as 'diesel' | 'petrol')}><option value="diesel">Diesel</option><option value="petrol">Petrol</option></select></label>
-          <label>Meter<select value={v!.meterUnit} onChange={e => set('meterUnit', e.target.value as 'hours' | 'km')}><option value="hours">Hour meter (plant: L per hour)</option><option value="km">Odometer (vehicles: km per litre)</option></select></label>
+          <label>Meter<select value={meterKind(v!)} onChange={e => pickMeter(e.target.value as keyof typeof METER_CHOICE)}>
+            <option value="hours">Hour meter, decimal, e.g. 7644.5 (excavators, JCB)</option>
+            <option value="hm">Hour meter in hours and minutes (DG panel)</option>
+            <option value="km">Odometer (vehicles: km per litre)</option>
+          </select></label>
         </div>
         <label>Names used in the Fleet logbook<input value={v!.logbookNames ?? ''} maxLength={300} onChange={e => set('logbookNames', e.target.value)} placeholder="e.g. PC210, Poclain" /><small>Comma-separated. Diesel entered in the logbook under any of these names is put against this machine.</small></label>
         {editing.id && <label className="dz-check"><input type="checkbox" checked={!v!.active} onChange={e => set('active', !e.target.checked)} />No longer on site (kept for its history)</label>}
