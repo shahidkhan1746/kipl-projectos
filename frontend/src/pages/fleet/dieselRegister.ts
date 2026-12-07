@@ -36,15 +36,35 @@ export function splitHours(v: number) {
 }
 export const joinHours = (hours: number, minutes: number) => Math.round((hours + minutes / 60) * 100) / 100
 
+/** What a machine's meter counts, and for an hour meter, whether it reads hours and minutes (the DG panel). */
+export type MeterKind = { meterUnit: 'hours' | 'km'; meterMinutes?: boolean | null; name?: string; kind?: string | null }
+/** A generator's panel reads hours and minutes: DG set, genset, generator. */
+export const GENERATOR = /\b(dg|d\.g|gen-?sets?|generators?)\b/i
 /**
- * "1,094 h 48 min" for an hour meter, "41,445 km" for an odometer. With no
- * known meter (a logbook vehicle not on the machine list), the plain number:
- * it may be km, and must not be turned into hours and minutes.
+ * km: odometer. hm: hours and minutes, the DG panel. hours: decimal hours,
+ * 7644.5, the excavators. With no setting (the previous server sends none),
+ * the name decides, so the DG set is never taken for decimal hours.
  */
-export function meterText(v: number | null | undefined, unit: 'hours' | 'km' | undefined) {
+export const meterKind = (m: MeterKind | undefined) => {
+  if (!m) return 'hours'
+  if (m.meterUnit === 'km') return 'km'
+  const minutes = m.meterMinutes ?? (m.name ? GENERATOR.test(`${m.name} ${m.kind ?? ''}`) : false)
+  return minutes ? 'hm' : 'hours'
+}
+
+/**
+ * As the meter shows it: "1,094 h 48 min" for the DG panel, "7,644.5 h" for
+ * the other hour meters, "41,445 km" for an odometer. With no known meter (a
+ * logbook vehicle not on the machine list), the plain number: it may be km,
+ * and must not be turned into hours.
+ */
+export function meterText(v: number | null | undefined, meter: MeterKind | undefined) {
   if (v === null || v === undefined) return ''
-  if (unit === undefined) return Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })
-  if (unit === 'km') return `${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })} km`
+  const plain = Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+  if (!meter) return plain
+  const kind = meterKind(meter)
+  if (kind === 'km') return `${plain} km`
+  if (kind === 'hours') return `${plain} h`
   const { hours, minutes } = splitHours(Number(v))
   return `${hours.toLocaleString('en-IN')} h ${minutes} min`
 }
@@ -149,7 +169,10 @@ export function describeWarning(w: FuelWarning): string {
   switch (w.kind) {
     case 'negative_stock': return `${w.fuelType === 'petrol' ? 'Petrol' : 'Diesel'} stock goes below zero (${litres(w.balance)}) on ${shortDate(w.date)}. A purchase is missing from the register, or an issue is wrong.`
     case 'no_meter': return `No meter reading at any fill for ${w.machines.map(m => m.name).join(', ')}, so ${w.machines.length === 1 ? 'its' : 'their'} consumption cannot be checked. Record the meter each time.`
-    case 'meter_backwards': return `${w.name}: the meter reads ${meterText(w.reading, w.meterUnit)} on ${shortDate(w.date)}, lower than the ${meterText(w.previous, w.meterUnit)} before it.`
+    case 'meter_backwards': {
+      const meter = w.meterUnit ? { meterUnit: w.meterUnit, meterMinutes: w.meterMinutes, name: w.name } : undefined
+      return `${w.name}: the meter reads ${meterText(w.reading, meter)} on ${shortDate(w.date)}, lower than the ${meterText(w.previous, meter)} before it.`
+    }
     case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the diesel issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`
     case 'unlisted_machine': return `${litres(w.litres)} went to "${w.logbookMachine}" from the Fleet logbook, which is not on the machine list. Add it, or add that name to the right machine.`
   }
@@ -167,7 +190,7 @@ export function registerCsv(reg: FuelRegister) {
   const rows = reg.entries.map(r => {
     const change = r.entryType === 'issue' ? -r.litres : r.litres
     return [r.date, r.fuelType, ENTRY_LABEL[r.entryType], rowParty(r, machines), r.operator ?? '',
-      change > 0 ? change : '', change < 0 ? -change : '', r.balance, meterText(r.meterReading, r.machineId ? machines.get(r.machineId)?.meterUnit : undefined), r.rate ?? '', r.amount ?? '', r.cost ?? '',
+      change > 0 ? change : '', change < 0 ? -change : '', r.balance, meterText(r.meterReading, r.machineId ? machines.get(r.machineId) : undefined), r.rate ?? '', r.amount ?? '', r.cost ?? '',
       r.entryType === 'adjustment' ? '' : r.remarks ?? '', r.recordedByName ?? '']
   })
   return [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')
@@ -227,7 +250,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
     { label: 'In (L)', w: 18, align: 'right', get: r => (r.entryType === 'issue' || r.litres < 0 ? '' : String(r.litres)) },
     { label: 'Out (L)', w: 18, align: 'right', get: r => (r.entryType === 'issue' ? String(r.litres) : r.litres < 0 ? String(-r.litres) : '') },
     { label: 'Balance (L)', w: 22, align: 'right', get: r => String(r.balance) },
-    { label: 'Meter', w: 18, align: 'right', get: r => meterText(r.meterReading, r.machineId ? machines.get(r.machineId)?.meterUnit : undefined).replace(' min', 'm').replace(' h ', 'h ') },
+    { label: 'Meter', w: 18, align: 'right', get: r => meterText(r.meterReading, r.machineId ? machines.get(r.machineId) : undefined).replace(' min', 'm').replace(' h ', 'h ') },
     { label: 'Amount / cost', w: 24, align: 'right', get: r => (r.amount !== null ? pdfRupees(r.amount) : r.cost !== null ? pdfRupees(r.cost) : '') },
     { label: 'Recorded by', w: 35, get: r => r.recordedByName ?? '' },
   ]

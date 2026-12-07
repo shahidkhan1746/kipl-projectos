@@ -46,6 +46,8 @@ export class FuelMachineDto {
   @IsOptional() @IsString() @MaxLength(120) operator?: string | null
   @IsIn(FUEL_TYPES) fuelType: (typeof FUEL_TYPES)[number]
   @IsIn(METER_UNITS) meterUnit: (typeof METER_UNITS)[number]
+  /** An hour meter read in hours and minutes (the DG panel). Left out: kept as it is, or for a new machine, worked out from its name. */
+  @IsOptional() @IsBoolean() meterMinutes?: boolean
   @IsOptional() @IsString() @MaxLength(300) logbookNames?: string | null
   @IsOptional() @IsBoolean() active?: boolean
 }

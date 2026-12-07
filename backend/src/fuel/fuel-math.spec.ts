@@ -1,4 +1,4 @@
-import { LedgerInput, MachineInput, matchLogbookName, meterText, runLedger, sortEntries, summarise } from './fuel-math'
+import { GENERATOR, LedgerInput, MachineInput, matchLogbookName, meterText, readsMinutes, runLedger, sortEntries, summarise } from './fuel-math'
 
 const machines: MachineInput[] = [
   { id: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210, Poclain' },
@@ -151,12 +151,52 @@ describe('summary for a period', () => {
     expect(s.warnings.filter(w => w.kind === 'meter_backwards')).toEqual([])
   })
 
-  it('reads hour meters as the DG panel shows them, to the minute', () => {
+  it('reads the DG panel in hours and minutes, to the minute', () => {
     // The panel's "1094 hrs 48 min" is stored as 1094.8 hours.
-    expect(meterText(1094.8, 'hours')).toBe('1,094 h 48 min')
+    expect(meterText(1094.8, 'hours', true)).toBe('1,094 h 48 min')
     // Every minute survives the round trip through two decimal places.
-    for (let m = 0; m < 60; m++) expect(meterText(Math.round((1094 + m / 60) * 100) / 100, 'hours')).toBe(`1,094 h ${m} min`)
+    for (let m = 0; m < 60; m++) expect(meterText(Math.round((1094 + m / 60) * 100) / 100, 'hours', true)).toBe(`1,094 h ${m} min`)
     expect(meterText(41445, 'km')).toBe('41,445 km')
+  })
+
+  it("reads the excavators' hour meters in decimal hours, as they show it", () => {
+    expect(meterText(7644.5, 'hours')).toBe('7,644.5 h')
+    expect(meterText(7644, 'hours', false)).toBe('7,644 h')
+  })
+
+  it('goes by the name while a machine has no setting yet, and by the setting once it has one', () => {
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: null, name: 'Mahindra Powerol DG set' })).toBe(true)
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: null, name: 'Second one', kind: 'Generator' })).toBe(true)
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: null, name: 'Komatsu PC210 excavator' })).toBe(false)
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: false, name: 'DG set' })).toBe(false)
+    expect(readsMinutes({ meterUnit: 'km', meterMinutes: true, name: 'DG tanker' })).toBe(false)
+  })
+
+  it('knows a generator by its name or type', () => {
+    for (const name of ['Mahindra Powerol DG set', 'DG', 'D.G. set', 'Genset 62.5 kVA', 'Gen-set', 'Silent generator']) expect(GENERATOR.test(name)).toBe(true)
+    for (const name of ['Komatsu PC210 excavator', 'JCB 3DX backhoe loader', 'Sany excavator', 'Bharat Benz Tipper', 'Road roller', 'Edge cutter']) expect(GENERATOR.test(name)).toBe(false)
+  })
+
+  it('carries how each hour meter reads to the machine totals and the meter warnings', () => {
+    const two: MachineInput[] = [
+      { id: 'dg', name: 'DG set', ownership: 'owned', fuelType: 'diesel', meterUnit: 'hours', meterMinutes: true },
+      { id: 'pc', name: 'Komatsu', ownership: 'owned', fuelType: 'diesel', meterUnit: 'hours', meterMinutes: false },
+      { id: 'tip', name: 'Tipper', ownership: 'hired', ownerName: 'X', fuelType: 'diesel', meterUnit: 'km', meterMinutes: true },
+    ]
+    const rows = runLedger([
+      e('receipt', '2026-12-01', 600),
+      e('issue', '2026-12-02', 30, { machineId: 'dg', meterReading: 1100 }),
+      e('issue', '2026-12-03', 30, { machineId: 'dg', meterReading: 1090 }),
+      e('issue', '2026-12-02', 40, { machineId: 'pc', meterReading: 7644.5 }),
+      e('issue', '2026-12-03', 40, { machineId: 'tip', meterReading: 41445 }),
+    ], two)
+    const s = summarise(rows, two, '2026-12-01', '2026-12-31', new Map(), '2026-12-07')
+    const by = (id: string) => s.machines.find(m => m.machineId === id)!
+    expect(by('dg').meterMinutes).toBe(true)
+    expect(by('pc').meterMinutes).toBe(false)
+    // Hours and minutes means nothing on an odometer.
+    expect(by('tip').meterMinutes).toBe(false)
+    expect(s.warnings.find(w => w.kind === 'meter_backwards')).toMatchObject({ machineId: 'dg', meterMinutes: true })
   })
 
   it("measures the DG set's burn to the minute: 1094 h 48 min to 1102 h 21 min on 30 L", () => {

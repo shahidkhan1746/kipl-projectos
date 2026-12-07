@@ -11,6 +11,12 @@ export interface FuelMachine {
   /** ownerName: the hire firm (hired) or the staff member (staff). */
   ownership: Ownership; ownerName: string | null; assetId: string | null
   operator: string | null; fuelType: FuelType; meterUnit: MeterUnit
+  /**
+   * An hour meter that reads hours and minutes, like the DG panel; other hour
+   * meters read decimal hours (7644.5). Missing from the previous server:
+   * then the name decides (see meterKind).
+   */
+  meterMinutes?: boolean | null
   /** Names the Fleet logbook uses for it, comma-separated. */
   logbookNames: string | null
   active: boolean
@@ -60,7 +66,7 @@ export interface FuelRow extends FuelEntry { balance: number; cost: number | nul
 
 export interface MachineUse {
   machineId: string; name: string; ownership: Ownership; ownerName: string | null; operator: string | null
-  fuelType: FuelType; meterUnit: MeterUnit
+  fuelType: FuelType; meterUnit: MeterUnit; meterMinutes?: boolean
   litres: number; cost: number | null; fills: number; fillsWithoutMeter: number
   lastMeter: number | null; lastFillDate: string | null
   meterRate: number | null; logbookUse: number | null; logbookRate: number | null
@@ -70,7 +76,7 @@ export interface MachineUse {
 
 export type FuelWarning =
   | { kind: 'negative_stock'; fuelType: FuelType; date: string; balance: number }
-  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number; meterUnit?: MeterUnit }
+  | { kind: 'meter_backwards'; machineId: string; name: string; date: string; reading: number; previous: number; meterUnit?: MeterUnit; meterMinutes?: boolean }
   | { kind: 'no_meter'; machines: { machineId: string; name: string; fills: number }[] }
   | { kind: 'unlisted_machine'; logbookMachine: string; litres: number }
   | { kind: 'unpriced_receipts'; fuelType: FuelType; count: number; litres: number }

@@ -42,7 +42,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   final _operator = TextEditingController();
   final _meter = TextEditingController();
 
-  /// Hour meters: the minutes, beside the whole hours in [_meter], as the DG panel reads.
+  /// The DG panel: the minutes, beside the whole hours in [_meter], as it reads.
   final _meterMin = TextEditingController();
   final _rate = TextEditingController();
   final _amount = TextEditingController();
@@ -74,8 +74,8 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   }
 
   void _pickMachine(FuelMachine m) => setState(() {
-        // From an hour meter to an odometer or back: a reading typed for one is wrong for the other.
-        if ((ref.read(dieselProvider).machine(_machineId)?.usesKm ?? false) != m.usesKm) {
+        // A reading typed for one kind of meter is wrong for another: hours and minutes, decimal hours, km.
+        if ((ref.read(dieselProvider).machine(_machineId)?.meterKind ?? 'hours') != m.meterKind) {
           _meter.clear();
           _meterMin.clear();
         }
@@ -128,9 +128,9 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
         'operator': _text(_operator),
         'meterReading': _noMeter || machine?.staff == true
             ? null
-            : machine?.usesKm == true
-                ? _num(_meter)
-                : joinHours(int.parse(_meter.text.trim()), int.tryParse(_meterMin.text.trim()) ?? 0),
+            : machine?.usesMinutes == true
+                ? joinHours(int.parse(_meter.text.trim()), int.tryParse(_meterMin.text.trim()) ?? 0)
+                : _num(_meter),
       } else ...{
         'rate': _num(_rate),
         'amount': _num(_amount),
@@ -271,24 +271,29 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
             // A staff member's own car is not plant: no meter is asked for.
             if (machine?.staff != true) ...[
             const SizedBox(height: Space.lg),
-            if (machine?.usesKm == true)
+            // Each meter as it reads: an odometer in km, the excavators' hour
+            // meters in decimal hours (7644.5), the DG panel in hours and minutes.
+            if (machine?.usesMinutes != true)
               KiplTextField(
                 key: const ValueKey('meter'),
                 controller: _meter,
-                label: 'Odometer (km)',
+                label: machine?.usesKm == true ? 'Odometer (km)' : 'Hour meter (hours)',
                 helper: 'The reading when the diesel went in',
-                hint: 'e.g. 41445',
+                hint: machine?.usesKm == true ? 'e.g. 41445' : 'e.g. 7644.5',
                 enabled: canRecord && !_noMeter,
                 prefixIcon: Icons.speed_outlined,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 validator: (v) {
                   if (_noMeter) return null;
                   if ((v ?? '').trim().isEmpty) return 'Enter the meter reading, or tick "Meter not read"';
-                  return _optionalNumber(v);
+                  final bad = _optionalNumber(v);
+                  if (bad != null) return bad;
+                  final n = double.parse(v!.trim());
+                  if (((n * 10) - (n * 10).round()).abs() > 1e-6) return 'One decimal at most, e.g. 7644.5';
+                  return null;
                 },
               )
             else
-              // Hour meters as the DG panel reads them: whole hours, then minutes.
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -546,7 +551,7 @@ class _EntryTile extends StatelessWidget {
     final details = [
       DateFormatters.shortDate.format(DateTime.parse(entry.date)),
       if (entry.operator != null && entry.operator!.isNotEmpty) entry.operator!,
-      if (entry.meterReading != null) 'meter ${meterLabel(entry.meterReading!, km: machine?.usesKm)}',
+      if (entry.meterReading != null) 'meter ${meterLabel(entry.meterReading!, km: machine?.usesKm, minutes: machine?.usesMinutes ?? false)}',
       if (entry.fromLogbook) 'from the logbook',
     ].join(' · ');
     final change = '${entry.isOut ? '−' : '+'}${litresLabel(entry.litres.abs())}';

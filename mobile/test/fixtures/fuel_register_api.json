@@ -16,6 +16,7 @@
       "operator": "Yasir",
       "fuelType": "diesel",
       "meterUnit": "hours",
+      "meterMinutes": false,
       "logbookNames": "JCB, JCB-01, JCB 3DX",
       "active": true
     },
@@ -32,6 +33,7 @@
       "operator": "Rinku",
       "fuelType": "diesel",
       "meterUnit": "hours",
+      "meterMinutes": false,
       "logbookNames": "PC210, Poclain, Poklain, Komatsu",
       "active": true
     },
@@ -48,6 +50,7 @@
       "operator": null,
       "fuelType": "diesel",
       "meterUnit": "hours",
+      "meterMinutes": true,
       "logbookNames": "DG, DG set, Generator",
       "active": true
     },
@@ -64,6 +67,7 @@
       "operator": null,
       "fuelType": "diesel",
       "meterUnit": "hours",
+      "meterMinutes": false,
       "logbookNames": "Roller",
       "active": true
     },
@@ -80,6 +84,7 @@
       "operator": null,
       "fuelType": "diesel",
       "meterUnit": "hours",
+      "meterMinutes": false,
       "logbookNames": "Sany, Sany Poclain",
       "active": true
     }
@@ -640,6 +645,7 @@
         "operator": "Yasir",
         "fuelType": "diesel",
         "meterUnit": "hours",
+        "meterMinutes": false,
         "litres": 70,
         "cost": 6749.4,
         "fills": 2,
@@ -658,6 +664,7 @@
         "operator": "Rinku",
         "fuelType": "diesel",
         "meterUnit": "hours",
+        "meterMinutes": false,
         "litres": 400,
         "cost": 38568,
         "fills": 2,
@@ -676,6 +683,7 @@
         "operator": null,
         "fuelType": "diesel",
         "meterUnit": "hours",
+        "meterMinutes": true,
         "litres": 0,
         "cost": 0,
         "fills": 0,
@@ -694,6 +702,7 @@
         "operator": null,
         "fuelType": "diesel",
         "meterUnit": "hours",
+        "meterMinutes": false,
         "litres": 50,
         "cost": 4821,
         "fills": 1,
@@ -712,6 +721,7 @@
         "operator": null,
         "fuelType": "diesel",
         "meterUnit": "hours",
+        "meterMinutes": false,
         "litres": 200,
         "cost": 19284,
         "fills": 1,
