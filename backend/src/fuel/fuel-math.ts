@@ -108,6 +108,15 @@ export function meterText(v: number, unit: 'hours' | 'km', minutes = false) {
 /** A generator's panel reads hours and minutes: DG set, genset, generator. */
 export const GENERATOR = /\b(dg|d\.g|gen-?sets?|generators?)\b/i
 
+/**
+ * Whether a machine's readings are typed and shown in hours and minutes. A
+ * machine with no setting yet (added by the previous release during a
+ * deploy) goes by its name: a DG set does, an excavator does not. Either
+ * way the reading itself is decimal hours; this is only how it is written.
+ */
+export const readsMinutes = (m: { meterUnit: 'hours' | 'km'; meterMinutes?: boolean | null; name: string; kind?: string | null }) =>
+  m.meterUnit === 'hours' && (m.meterMinutes ?? GENERATOR.test(`${m.name} ${m.kind ?? ''}`))
+
 export const normaliseName = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
 /** The machine a logbook entry means, from the names each machine goes by. */

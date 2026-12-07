@@ -1,4 +1,4 @@
-import { GENERATOR, LedgerInput, MachineInput, matchLogbookName, meterText, runLedger, sortEntries, summarise } from './fuel-math'
+import { GENERATOR, LedgerInput, MachineInput, matchLogbookName, meterText, readsMinutes, runLedger, sortEntries, summarise } from './fuel-math'
 
 const machines: MachineInput[] = [
   { id: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210, Poclain' },
@@ -162,6 +162,14 @@ describe('summary for a period', () => {
   it("reads the excavators' hour meters in decimal hours, as they show it", () => {
     expect(meterText(7644.5, 'hours')).toBe('7,644.5 h')
     expect(meterText(7644, 'hours', false)).toBe('7,644 h')
+  })
+
+  it('goes by the name while a machine has no setting yet, and by the setting once it has one', () => {
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: null, name: 'Mahindra Powerol DG set' })).toBe(true)
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: null, name: 'Second one', kind: 'Generator' })).toBe(true)
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: null, name: 'Komatsu PC210 excavator' })).toBe(false)
+    expect(readsMinutes({ meterUnit: 'hours', meterMinutes: false, name: 'DG set' })).toBe(false)
+    expect(readsMinutes({ meterUnit: 'km', meterMinutes: true, name: 'DG tanker' })).toBe(false)
   })
 
   it('knows a generator by its name or type', () => {

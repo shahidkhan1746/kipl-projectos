@@ -186,6 +186,16 @@ describe('meters as they read: the DG in hours and minutes, the excavators in de
     expect(meterKind({ meterUnit: 'km', meterMinutes: true })).toBe('km')
   })
 
+  it('goes by the name when the server sends no setting (the previous release), so the DG is never taken for decimal hours', () => {
+    expect(meterKind({ meterUnit: 'hours', name: 'Mahindra Powerol DG set' })).toBe('hm')
+    expect(meterKind({ meterUnit: 'hours', name: 'Second one', kind: 'Generator' })).toBe('hm')
+    expect(meterKind({ meterUnit: 'hours', name: 'Komatsu PC210 excavator' })).toBe('hours')
+    // A setting, once there, wins over the name.
+    expect(meterKind({ meterUnit: 'hours', meterMinutes: false, name: 'DG set' })).toBe('hours')
+    expect(describeWarning({ kind: 'meter_backwards', machineId: 'dg', name: 'DG set', date: '2026-12-05', reading: 1094.5, previous: 1094.8, meterUnit: 'hours' }))
+      .toBe('DG set: the meter reads 1,094 h 30 min on 05 Dec, lower than the 1,094 h 48 min before it.')
+  })
+
   it('words a meter going backwards the way that meter reads', () => {
     expect(describeWarning({ kind: 'meter_backwards', machineId: 'dg', name: 'DG set', date: '2026-12-05', reading: 1094.5, previous: 1094.8, meterUnit: 'hours', meterMinutes: true }))
       .toBe('DG set: the meter reads 1,094 h 30 min on 05 Dec, lower than the 1,094 h 48 min before it.')

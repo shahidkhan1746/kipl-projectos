@@ -64,7 +64,8 @@ class FuelMachine {
         ownerName: json['ownerName'] as String?,
         operator: json['operator'] as String?,
         meterUnit: json['meterUnit'] as String? ?? 'hours',
-        meterMinutes: json['meterMinutes'] == true,
+        // The previous server sends no setting: the name decides, so the DG set is never taken for decimal hours.
+        meterMinutes: json['meterMinutes'] as bool? ?? readsLikeGenerator('${json['name'] ?? ''} ${json['kind'] ?? ''}'),
         fuelType: json['fuelType'] as String? ?? 'diesel',
         active: json['active'] as bool? ?? true,
       );
@@ -373,6 +374,9 @@ class DieselState {
       );
 }
 
+/// A generator's panel reads hours and minutes: DG set, genset, generator.
+bool readsLikeGenerator(String name) => RegExp(r'\b(dg|d\.g|gen-?sets?|generators?)\b', caseSensitive: false).hasMatch(name);
+
 /// The DG panel reads hours and minutes ("1094 hrs 48 min"); the reading is
 /// kept as decimal hours (1094.8) for the arithmetic. Two decimal places keep
 /// every minute exactly.
@@ -469,8 +473,8 @@ List<String> describeWarnings(List raw) => [
           'no_meter' =>
             'No meter reading at any fill for ${[for (final m in (w['machines'] as List? ?? [])) (m as Map)['name']].join(', ')}, so their consumption cannot be checked.',
           'meter_backwards' =>
-            '${w['name']}: meter reads ${meterLabel(jsonDouble(w['reading']) ?? 0, km: w['meterUnit'] == 'km', minutes: w['meterMinutes'] == true)} on ${w['date']}, '
-                'lower than ${meterLabel(jsonDouble(w['previous']) ?? 0, km: w['meterUnit'] == 'km', minutes: w['meterMinutes'] == true)} before it.',
+            '${w['name']}: meter reads ${meterLabel(jsonDouble(w['reading']) ?? 0, km: w['meterUnit'] == 'km', minutes: w['meterMinutes'] as bool? ?? readsLikeGenerator('${w['name']}'))} on ${w['date']}, '
+                'lower than ${meterLabel(jsonDouble(w['previous']) ?? 0, km: w['meterUnit'] == 'km', minutes: w['meterMinutes'] as bool? ?? readsLikeGenerator('${w['name']}'))} before it.',
           'unpriced_receipts' =>
             '${w['count']} purchase${w['count'] == 1 ? '' : 's'} this month (${litresLabel(jsonDouble(w['litres']) ?? 0)}) without a rate. Enter the rate on the website so the diesel can be costed.',
           'unlisted_machine' =>

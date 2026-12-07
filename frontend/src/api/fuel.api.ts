@@ -11,8 +11,12 @@ export interface FuelMachine {
   /** ownerName: the hire firm (hired) or the staff member (staff). */
   ownership: Ownership; ownerName: string | null; assetId: string | null
   operator: string | null; fuelType: FuelType; meterUnit: MeterUnit
-  /** An hour meter that reads hours and minutes, like the DG panel; other hour meters read decimal hours (7644.5). */
-  meterMinutes: boolean
+  /**
+   * An hour meter that reads hours and minutes, like the DG panel; other hour
+   * meters read decimal hours (7644.5). Missing from the previous server:
+   * then the name decides (see meterKind).
+   */
+  meterMinutes?: boolean | null
   /** Names the Fleet logbook uses for it, comma-separated. */
   logbookNames: string | null
   active: boolean

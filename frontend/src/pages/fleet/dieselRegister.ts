@@ -37,9 +37,20 @@ export function splitHours(v: number) {
 export const joinHours = (hours: number, minutes: number) => Math.round((hours + minutes / 60) * 100) / 100
 
 /** What a machine's meter counts, and for an hour meter, whether it reads hours and minutes (the DG panel). */
-export type MeterKind = { meterUnit: 'hours' | 'km'; meterMinutes?: boolean | null }
-/** km: odometer. hm: hours and minutes, the DG panel. hours: decimal hours, 7644.5, the excavators. */
-export const meterKind = (m: MeterKind | undefined) => (!m ? 'hours' : m.meterUnit === 'km' ? 'km' : m.meterMinutes ? 'hm' : 'hours')
+export type MeterKind = { meterUnit: 'hours' | 'km'; meterMinutes?: boolean | null; name?: string; kind?: string | null }
+/** A generator's panel reads hours and minutes: DG set, genset, generator. */
+export const GENERATOR = /\b(dg|d\.g|gen-?sets?|generators?)\b/i
+/**
+ * km: odometer. hm: hours and minutes, the DG panel. hours: decimal hours,
+ * 7644.5, the excavators. With no setting (the previous server sends none),
+ * the name decides, so the DG set is never taken for decimal hours.
+ */
+export const meterKind = (m: MeterKind | undefined) => {
+  if (!m) return 'hours'
+  if (m.meterUnit === 'km') return 'km'
+  const minutes = m.meterMinutes ?? (m.name ? GENERATOR.test(`${m.name} ${m.kind ?? ''}`) : false)
+  return minutes ? 'hm' : 'hours'
+}
 
 /**
  * As the meter shows it: "1,094 h 48 min" for the DG panel, "7,644.5 h" for
@@ -159,7 +170,7 @@ export function describeWarning(w: FuelWarning): string {
     case 'negative_stock': return `${w.fuelType === 'petrol' ? 'Petrol' : 'Diesel'} stock goes below zero (${litres(w.balance)}) on ${shortDate(w.date)}. A purchase is missing from the register, or an issue is wrong.`
     case 'no_meter': return `No meter reading at any fill for ${w.machines.map(m => m.name).join(', ')}, so ${w.machines.length === 1 ? 'its' : 'their'} consumption cannot be checked. Record the meter each time.`
     case 'meter_backwards': {
-      const meter = w.meterUnit ? { meterUnit: w.meterUnit, meterMinutes: w.meterMinutes } : undefined
+      const meter = w.meterUnit ? { meterUnit: w.meterUnit, meterMinutes: w.meterMinutes, name: w.name } : undefined
       return `${w.name}: the meter reads ${meterText(w.reading, meter)} on ${shortDate(w.date)}, lower than the ${meterText(w.previous, meter)} before it.`
     }
     case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the diesel issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`

@@ -225,11 +225,27 @@ describe('FuelService hour meters: the DG in hours and minutes, the rest decimal
   })
 
   it('keeps the setting chosen by hand, and keeps it when an older screen leaves it out', async () => {
-    const { service } = setup()
+    const { service, machines } = setup()
     const dg = await service.createMachine(machine({ name: 'DG set' }), user)
     expect((await service.updateMachine(dg.id!, machine({ name: 'DG set', meterMinutes: false }), user)).meterMinutes).toBe(false)
     expect((await service.updateMachine(dg.id!, machine({ name: 'DG set', operator: 'Yasir' }), user)).meterMinutes).toBe(false)
     expect((await service.updateMachine('pc210', machine({ name: 'Komatsu PC210 excavator', meterMinutes: true }), user)).meterMinutes).toBe(true)
+    // An older screen's save leaves the setting out of what is written, so a
+    // choice another manager made meanwhile is not overwritten.
+    const data = await (service as any).machineData(machine({ name: 'DG set', operator: 'Rinku' }), dg.id)
+    expect(data.operator).toBe('Rinku')
+    expect('meterMinutes' in data).toBe(false)
+    // Moving to the odometer always clears it.
+    expect((await (service as any).machineData(machine({ name: 'DG set', meterUnit: 'km' }), dg.id)).meterMinutes).toBe(false)
+    expect(machines.rows.find(m => m.id === dg.id)?.meterMinutes).toBe(false)
+  })
+
+  it('reads a DG set with no setting yet (added during the deploy) in hours and minutes', async () => {
+    const { service, machines } = setup()
+    machines.rows.push({ id: 'dg', projectId: PROJECT, name: 'Mahindra Powerol DG set', kind: 'DG set', ownership: 'owned', fuelType: 'diesel', meterUnit: 'hours', meterMinutes: null, active: true })
+    const reg = await service.register({ projectId: PROJECT, from: '2026-11-01', to: '2026-11-30' } as any, user)
+    expect(reg.machines.find(m => m.id === 'dg')?.meterMinutes).toBe(true)
+    expect(reg.machines.find(m => m.id === 'pc210')?.meterMinutes).toBe(false)
   })
 
   it('lists every machine with a yes or no, and words a backwards excavator meter in decimal hours', async () => {

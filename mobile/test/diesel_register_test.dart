@@ -222,10 +222,16 @@ void main() {
       ]), ['Komatsu: meter reads 7640 h on 2026-12-05, lower than 7644.5 h before it.']);
       final dg = FuelMachine.fromJson({'id': 'dg', 'name': 'DG set', 'meterUnit': 'hours', 'meterMinutes': true});
       final pc = FuelMachine.fromJson({'id': 'pc', 'name': 'Komatsu', 'meterUnit': 'hours', 'meterMinutes': false});
-      // An older server sends no flag: decimal hours, the way most hour meters read.
+      // The previous server sends no setting: the name decides, so the DG set is never taken for decimal hours.
       final old = FuelMachine.fromJson({'id': 'x', 'name': 'JCB', 'meterUnit': 'hours'});
+      final oldDg = FuelMachine.fromJson({'id': 'y', 'name': 'Mahindra Powerol DG set', 'kind': 'DG set', 'meterUnit': 'hours'});
       final tip = FuelMachine.fromJson({'id': 't', 'name': 'Tipper', 'meterUnit': 'km', 'meterMinutes': true});
-      expect([dg.meterKind, pc.meterKind, old.meterKind, tip.meterKind], ['hm', 'hours', 'hours', 'km']);
+      // A setting, once there, wins over the name.
+      final dgOff = FuelMachine.fromJson({'id': 'z', 'name': 'DG set', 'meterUnit': 'hours', 'meterMinutes': false});
+      expect([dg.meterKind, pc.meterKind, old.meterKind, oldDg.meterKind, tip.meterKind, dgOff.meterKind], ['hm', 'hours', 'hours', 'hm', 'km', 'hours']);
+      expect(describeWarnings([
+        {'kind': 'meter_backwards', 'name': 'DG set', 'date': '2026-12-05', 'reading': 1094.5, 'previous': 1094.8, 'meterUnit': 'hours'},
+      ]), ['DG set: meter reads 1094 h 30 min on 2026-12-05, lower than 1094 h 48 min before it.']);
     });
 
     test('warnings are put in words', () {

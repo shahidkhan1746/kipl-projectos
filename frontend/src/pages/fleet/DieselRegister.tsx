@@ -9,7 +9,7 @@ import { fuelApi } from '@/api/fuel.api'
 import { PAYMENT_MODES } from '@/api/fuel.api'
 import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, MachineUse, Ownership, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
 import { localToday } from '../assets/assetHelpers'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, joinHours, meterKind, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, GENERATOR, joinHours, meterKind, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
 import type { CoverLevel } from './dieselRegister'
 import { AdvanceTrend, StockGauge, StockTrend } from './DieselCharts'
 import './DieselRegister.css'
@@ -518,8 +518,6 @@ const BLANK_MACHINE = (projectId: string): FuelMachineWrite => ({ projectId, nam
 
 /** Road vehicles run on an odometer; plant (tractors included) on an hour meter. */
 const ROAD_VEHICLE = /\b(tippers?|dumpers?|trucks?|tankers?|cars?|jeeps?|pick-?ups?|bolero|bikes?|scooty|scooters?)\b/i
-/** A generator's panel reads hours and minutes; the excavators' hour meters read decimal hours. */
-const GENERATOR = /\b(dg|d\.g|gen-?sets?|generators?)\b/i
 const METER_CHOICE = { hours: { meterUnit: 'hours', meterMinutes: false }, hm: { meterUnit: 'hours', meterMinutes: true }, km: { meterUnit: 'km', meterMinutes: false } } as const
 
 function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: FuelMachine[]; projectId: string; onClose: () => void; onSaved: () => void }) {
@@ -550,9 +548,9 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
       ? <div className="dz-form-footer"><button onClick={() => setEditing(null)} disabled={mutation.isPending}>Back</button><button className="dz-primary" disabled={!v?.name.trim() || (v.ownership !== 'owned' && !v.ownerName?.trim()) || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Saving…' : 'Save machine'}</button></div>
       : <div className="dz-form-footer"><button onClick={onClose}>Close</button><button className="dz-primary" onClick={() => setEditing({ id: null, values: BLANK_MACHINE(projectId) })}><Plus size={15} />Add machine</button></div>}>
     {!editing ? <ul className="dz-machine-list">{machines.map(m => <li key={m.id} className={m.active ? '' : 'is-off'}>
-      <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : m.ownership === 'staff' ? `${m.ownerName}'s own vehicle (staff allowance)` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', m.meterUnit === 'km' ? 'Odometer' : m.meterMinutes ? 'Hour meter in hours and minutes' : 'Hour meter', !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
+      <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : m.ownership === 'staff' ? `${m.ownerName}'s own vehicle (staff allowance)` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', { km: 'Odometer', hm: 'Hour meter in hours and minutes', hours: 'Hour meter' }[meterKind(m)], !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
         {m.logbookNames && <small>Logbook names: {m.logbookNames}</small>}</div>
-      <button onClick={() => setEditing({ id: m.id, values: { projectId, name: m.name, kind: m.kind ?? '', ownership: m.ownership, ownerName: m.ownerName ?? '', assetId: m.assetId, operator: m.operator ?? '', fuelType: m.fuelType, meterUnit: m.meterUnit, meterMinutes: m.meterUnit === 'hours' && m.meterMinutes === true, logbookNames: m.logbookNames ?? '', active: m.active } })}>Edit</button>
+      <button onClick={() => setEditing({ id: m.id, values: { projectId, name: m.name, kind: m.kind ?? '', ownership: m.ownership, ownerName: m.ownerName ?? '', assetId: m.assetId, operator: m.operator ?? '', fuelType: m.fuelType, meterUnit: m.meterUnit, meterMinutes: meterKind(m) === 'hm', logbookNames: m.logbookNames ?? '', active: m.active } })}>Edit</button>
     </li>)}</ul>
       : <div className="dz-form">
         <div className="dz-grid">
