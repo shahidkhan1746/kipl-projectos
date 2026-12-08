@@ -1,17 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../../core/project_info.dart';
 import '../../../core/utils/date_formatters.dart';
-import '../../../shared/theme/app_theme.dart';
+import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../project_summary_provider.dart';
 
 /// The project banner from the web dashboard, built for a phone.
 ///
-/// This is the one surface in the app that deliberately keeps reading
-/// [AppColors] directly rather than the ColorScheme. It is a fixed dark navy
-/// banner — the same #1a2540 the web dashboard uses — so its ink has to stay
-/// light whichever theme it is painted into. Migrating textBase to onSurface
-/// here would give it near-black text on navy the moment light mode is turned
-/// on, which is the opposite of what the migration is for.
+/// It is the app's instrument panel (see shared/widgets/instrument.dart): dark
+/// in both themes, as a gauge is, so its ink stays light whichever theme it
+/// is painted into.
 ///
 /// Same information architecture, not a copied layout: the web puts work
 /// done, time elapsed and the variance in one row because it has 1600px. Here
@@ -47,151 +45,94 @@ class ProjectHeroCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final variance = summary.variancePoints;
     final behind = summary.isBehind;
+    final (PanelTone tone, String chip) = variance == null
+        ? (PanelTone.neutral, 'No programme yet')
+        : behind
+            ? (variance <= -10 ? PanelTone.low : PanelTone.watch, 'Behind programme')
+            : (PanelTone.good, 'On programme');
+    final varianceTone = variance == null
+        ? PanelInk.soft
+        : behind
+            ? PanelAccent.amber
+            : PanelAccent.green;
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.navy, AppColors.navyDeep],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.borderDim),
-      ),
+    return HeroPanel(
+      tone: tone,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'ACTIVE PROJECT',
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-              color: AppColors.textFaint,
-            ),
-          ),
-          const SizedBox(height: 5),
-          const Text(
-            ProjectInfo.schemeWithCapacity,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textBase,
-              height: 1.25,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            ProjectInfo.siteLocation,
-            style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
-          ),
-
-          const SizedBox(height: 16),
-
-          // Work / time / variance, as three equal figures.
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
             children: [
-              Expanded(
-                child: _HeroFigure(
-                  value: _pct(summary.workDonePct),
-                  label: 'Work done',
-                  tone: AppColors.heroText,
-                ),
-              ),
-              Expanded(
-                child: _HeroFigure(
-                  value: _pct(summary.timeElapsedPct),
-                  label: 'Time elapsed',
-                  tone: AppColors.textMuted,
-                ),
-              ),
-              Expanded(
-                child: _HeroFigure(
-                  value: variance == null
-                      ? '—'
-                      : '${variance > 0 ? '+' : ''}${variance.toStringAsFixed(1)}%',
-                  label: variance == null
-                      ? 'Schedule'
-                      : behind
-                          ? 'Schedule Lag'
-                          : 'Schedule Lead',
-                  tone: variance == null
-                      ? AppColors.textMuted
-                      : behind
-                          ? AppColors.heroBehind
-                          : AppColors.heroAhead,
-                ),
-              ),
+              const PanelEyebrow('Active project'),
+              PanelChip(label: chip, tone: tone),
             ],
           ),
+          const SizedBox(height: Space.sm),
+          const Text(
+            ProjectInfo.schemeWithCapacity,
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: PanelInk.ink, height: 1.25),
+          ),
+          const SizedBox(height: Space.xs),
+          const PanelText(ProjectInfo.siteLocation, faint: true),
+          const SizedBox(height: Space.md),
 
-          const SizedBox(height: 14),
+          // Work / time / variance, as three equal figures.
+          GlassStatRow(maxPerRow: 3, stats: [
+            GlassStat('Work done', _pct(summary.workDonePct), tone: PanelInk.sky),
+            GlassStat('Time elapsed', _pct(summary.timeElapsedPct), tone: PanelInk.soft),
+            GlassStat(
+              variance == null
+                  ? 'Schedule'
+                  : behind
+                      ? 'Schedule lag'
+                      : 'Schedule lead',
+              variance == null ? '—' : '${variance > 0 ? '+' : ''}${variance.toStringAsFixed(1)}%',
+              tone: varianceTone,
+            ),
+          ]),
+
+          const SizedBox(height: Space.md),
           _ProgressAgainstProgramme(
             workDonePct: summary.workDonePct,
             timeElapsedPct: summary.timeElapsedPct,
             behind: behind,
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'Bar is work completed. Marker is contract time elapsed.',
-            style: TextStyle(fontSize: 10, color: AppColors.textFaint),
-          ),
+          const SizedBox(height: Space.sm),
+          const PanelText('Bar is work completed. Marker is contract time elapsed.', faint: true),
 
-          const SizedBox(height: 14),
-          // Six facts, wrapping to two rows of three on a narrow screen.
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _HeroFact(
-                label: 'Start',
-                value: DateFormatters.formatIndian(
-                    DateTime.tryParse(summary.contractStart ?? '')),
-              ),
-              _HeroFact(
-                label: 'End',
-                value: DateFormatters.formatIndian(
-                    DateTime.tryParse(summary.contractEnd ?? '')),
-              ),
-              _HeroFact(
-                  label: 'Days left', value: _count(summary.daysRemaining)),
-              _HeroFact(
-                label: 'Milestones',
-                value:
-                    '${_count(summary.milestonesHit)} / ${_count(summary.milestones)}',
-              ),
-              _HeroFact(
-                  label: 'Critical', value: _count(summary.criticalTasks)),
-              _HeroFact(
-                label: 'Tasks done',
-                value:
-                    '${_count(summary.completed)} / ${_count(summary.totalTasks)}',
-              ),
-            ],
-          ),
+          const SizedBox(height: Space.md),
+          const PanelEyebrow('Contract', faint: true),
+          const SizedBox(height: Space.sm),
+          // Six facts, two rows of three.
+          GlassStatRow(maxPerRow: 3, valueSize: 14, stats: [
+            GlassStat('Start', DateFormatters.formatIndian(DateTime.tryParse(summary.contractStart ?? ''))),
+            GlassStat('End', DateFormatters.formatIndian(DateTime.tryParse(summary.contractEnd ?? ''))),
+            GlassStat('Days left', _count(summary.daysRemaining)),
+            GlassStat('Milestones', '${_count(summary.milestonesHit)} / ${_count(summary.milestones)}'),
+            GlassStat('Critical', _count(summary.criticalTasks),
+                tone: (summary.criticalTasks ?? 0) > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Tasks done', '${_count(summary.completed)} / ${_count(summary.totalTasks)}'),
+          ]),
 
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: AppColors.borderDim),
-          const SizedBox(height: 12),
-
+          const SizedBox(height: Space.md),
           Row(
             children: [
-              Icon(
-                isInsideGeofence
-                    ? Icons.verified_rounded
-                    : Icons.location_on_outlined,
-                size: 16,
-                color: isInsideGeofence ? AppColors.green : AppColors.amber,
+              PanelIcon(
+                icon: isInsideGeofence ? Icons.verified_rounded : Icons.location_on_outlined,
+                tone: isInsideGeofence ? PanelAccent.green : PanelAccent.amber,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: Space.sm),
               Expanded(
                 child: Text(
                   locationStatus,
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: isInsideGeofence ? AppColors.green : AppColors.amber,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: isInsideGeofence ? PanelAccent.green : PanelAccent.amber,
                   ),
                 ),
               ),
@@ -199,49 +140,6 @@ class ProjectHeroCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _HeroFigure extends StatelessWidget {
-  const _HeroFigure(
-      {required this.value, required this.label, required this.tone});
-
-  final String value;
-  final String label;
-  final Color tone;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w900,
-              color: tone,
-              height: 1,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          label.toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 9,
-            letterSpacing: 0.7,
-            color: AppColors.textFaint,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -280,9 +178,9 @@ class _ProgressAgainstProgramme extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: Container(
                   height: 10,
-                  decoration: BoxDecoration(
-                    color: AppColors.bgPage,
-                    borderRadius: BorderRadius.circular(999),
+                  decoration: const BoxDecoration(
+                    color: Color(0x1AFFFFFF),
+                    borderRadius: Radii.fullAll,
                   ),
                 ),
               ),
@@ -298,10 +196,13 @@ class _ProgressAgainstProgramme extends StatelessWidget {
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: behind
-                            ? const [AppColors.amber, AppColors.red]
-                            : const [AppColors.accent, AppColors.green],
+                            ? [PanelTone.watch.from, PanelTone.low.from]
+                            : [PanelTone.info.to, PanelTone.good.to],
                       ),
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: Radii.fullAll,
+                      boxShadow: [
+                        BoxShadow(color: behind ? PanelTone.watch.glow : PanelTone.good.glow, blurRadius: 10),
+                      ],
                     ),
                   ),
                 ),
@@ -311,52 +212,18 @@ class _ProgressAgainstProgramme extends StatelessWidget {
                   left: (width * time).clamp(0.0, width - 2),
                   top: 0,
                   bottom: 0,
-                  child: Container(width: 2, color: AppColors.textBase),
+                  child: Container(
+                    width: 2,
+                    decoration: const BoxDecoration(
+                      color: PanelInk.ink,
+                      boxShadow: [BoxShadow(color: Color(0xCCFFFFFF), blurRadius: 6)],
+                    ),
+                  ),
                 ),
             ],
           ),
         );
       },
-    );
-  }
-}
-
-class _HeroFact extends StatelessWidget {
-  const _HeroFact({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 96,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label.toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 9,
-              letterSpacing: 0.7,
-              color: AppColors.textFaint,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textBase,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

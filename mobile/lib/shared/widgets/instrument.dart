@@ -207,7 +207,7 @@ class PanelEyebrow extends StatelessWidget {
 
 /// The panel's one big figure, lit from behind.
 class PanelFigure extends StatelessWidget {
-  const PanelFigure(this.text, {super.key, this.size = 26, this.danger = false});
+  const PanelFigure(this.text, {super.key, this.size = 26, this.danger = false, this.shrink = true});
 
   final String text;
   final double size;
@@ -215,20 +215,61 @@ class PanelFigure extends StatelessWidget {
   /// A figure that is wrong in itself (stock below zero, hours over the limit).
   final bool danger;
 
+  /// A number shrinks to fit its line rather than break; a sentence
+  /// ("On site since 09:02") wraps instead.
+  final bool shrink;
+
   @override
-  Widget build(BuildContext context) => FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: size,
-            fontWeight: FontWeight.w800,
-            color: danger ? PanelInk.danger : PanelInk.ink,
-            shadows: [Shadow(color: danger ? const Color(0x99EF4444) : const Color(0x8038BDF8), blurRadius: 12)],
-          ),
+  Widget build(BuildContext context) {
+    final text = Text(
+      this.text,
+      style: TextStyle(
+        fontSize: size,
+        fontWeight: FontWeight.w800,
+        color: danger ? PanelInk.danger : PanelInk.ink,
+        shadows: [Shadow(color: danger ? const Color(0x99EF4444) : const Color(0x8038BDF8), blurRadius: 12)],
+      ),
+    );
+    if (!shrink) return text;
+    return FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: text);
+  }
+}
+
+/// The one action on a panel, 56dp tall. Its colours are set for the dark
+/// panel, disabled included, since the theme's disabled ink is dark in the
+/// light theme and would vanish on it.
+class PanelButton extends StatelessWidget {
+  const PanelButton({super.key, required this.label, required this.icon, required this.onPressed, this.color, this.busy = false});
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  /// The button's fill; the theme's primary by default.
+  final Color? color;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      height: 56,
+      child: FilledButton.icon(
+        onPressed: onPressed,
+        icon: busy
+            ? const SizedBox(width: Sizes.icon, height: Sizes.icon, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+            : Icon(icon),
+        label: Text(label),
+        style: FilledButton.styleFrom(
+          backgroundColor: color ?? theme.colorScheme.primary,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: const Color(0x1FFFFFFF),
+          disabledForegroundColor: PanelInk.faint,
+          textStyle: theme.textTheme.titleMedium,
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// A sentence on the panel: what the figure means.
@@ -626,5 +667,109 @@ class SectionLabel extends StatelessWidget {
     final title = Text(text, style: Theme.of(context).textTheme.titleSmall);
     if (trailing == null) return title;
     return Row(children: [Expanded(child: title), trailing!]);
+  }
+}
+
+/// One count in a [GlassStatRow].
+@immutable
+class GlassStat {
+  const GlassStat(this.label, this.value, {this.tone = PanelInk.ink});
+
+  final String label;
+  final String value;
+
+  /// The figure's colour: a count that needs action is lit in its level's colour.
+  final Color tone;
+}
+
+/// Counts side by side on the panel, as small frosted cells: lighter than
+/// [GlassTile], for list screens where the panel must not push the list
+/// off the screen. Four to a row on a phone; fewer when the text is large.
+class GlassStatRow extends StatelessWidget {
+  const GlassStatRow({super.key, required this.stats, this.maxPerRow = 4, this.valueSize = 18});
+
+  final List<GlassStat> stats;
+
+  /// Six facts read better as two rows of three than as four and two.
+  final int maxPerRow;
+
+  /// Dates and fractions ("12/03/2027", "4 / 9") take a smaller figure.
+  final double valueSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final cell = MediaQuery.textScalerOf(context).scale(72);
+      final perRow = (constraints.maxWidth / (cell + Space.sm)).floor().clamp(1, maxPerRow.clamp(1, stats.length));
+      final rows = <List<GlassStat>>[
+        for (var i = 0; i < stats.length; i += perRow) stats.sublist(i, (i + perRow).clamp(0, stats.length)),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (n, row) in rows.indexed) ...[
+            if (n > 0) const SizedBox(height: Space.sm),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, s) in row.indexed) ...[
+                    if (i > 0) const SizedBox(width: Space.sm),
+                    Expanded(child: _StatCell(stat: s, valueSize: valueSize)),
+                  ],
+                  // A short last row keeps the cells the width of the rows above.
+                  for (var i = row.length; i < perRow; i++) ...[
+                    const SizedBox(width: Space.sm),
+                    const Expanded(child: SizedBox()),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      );
+    });
+  }
+}
+
+class _StatCell extends StatelessWidget {
+  const _StatCell({required this.stat, required this.valueSize});
+
+  final GlassStat stat;
+  final double valueSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm + 2),
+      decoration: BoxDecoration(
+        borderRadius: Radii.cardAll,
+        border: Border.all(color: const Color(0x1FFFFFFF)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [const Color(0x1AFFFFFF), stat.tone.withValues(alpha: 0.08)],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // A figure never breaks or clips: it shrinks to its cell.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(stat.value,
+                maxLines: 1,
+                style: TextStyle(
+                    fontSize: valueSize,
+                    fontWeight: FontWeight.w800,
+                    color: stat.tone,
+                    shadows: stat.tone == PanelInk.ink ? null : [Shadow(color: stat.tone.withValues(alpha: 0.5), blurRadius: 10)])),
+          ),
+          const SizedBox(height: 2),
+          Text(stat.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: PanelInk.faint, height: 1.2)),
+        ],
+      ),
+    );
   }
 }

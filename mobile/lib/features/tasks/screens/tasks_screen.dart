@@ -6,6 +6,7 @@ import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
 import '../../../shared/widgets/filter_bar.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
 import '../../../core/auth/auth_provider.dart';
@@ -172,17 +173,22 @@ class TasksScreen extends ConsumerWidget {
       );
     }
 
+    // The panel first, then each task as a card: the panel is item 0, so it
+    // scrolls away and leaves the whole screen to the list.
     return RefreshIndicator(
       onRefresh: notifier.fetchTasks,
-      child: ListView.separated(
-        padding: const EdgeInsets.only(bottom: Space.huge),
-        itemCount: tasks.length,
-        separatorBuilder: (_, __) =>
-            const Divider(indent: Space.gutter, endIndent: Space.gutter),
-        itemBuilder: (context, i) => _TaskRow(
-          task: tasks[i],
-          notifier: notifier,
-        ),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(Space.gutter, Space.md, Space.gutter, Space.huge + Space.giant),
+        itemCount: tasks.length + 1,
+        itemBuilder: (context, i) => i == 0
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: Space.lg),
+                child: _TasksPanel(state: state, canManage: notifier.canManageTasks),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(bottom: Space.sm),
+                child: _TaskRow(task: tasks[i - 1], notifier: notifier),
+              ),
       ),
     );
   }
@@ -276,6 +282,73 @@ String _statusLabel(String status) => switch (status) {
   return (text: 'Due ${DateFormatters.shortDate.format(date)}', overdue: false);
 }
 
+/// The tasks at a glance, on the instrument panel: how many are open, how
+/// far through the list the site is, and what needs a person now. The filter
+/// row above already counts each status, so the panel counts what it does
+/// not: overdue and due today.
+class _TasksPanel extends StatelessWidget {
+  const _TasksPanel({required this.state, required this.canManage});
+
+  final TasksState state;
+  final bool canManage;
+
+  @override
+  Widget build(BuildContext context) {
+    final all = state.tasks;
+    final open = all.where((t) => !t.isDone).toList();
+    final done = all.length - open.length;
+    final overdue = open.where((t) => _due(t.dueDate)?.overdue == true).length;
+    final dueToday = open.where((t) => _due(t.dueDate)?.text == 'Due today').length;
+    final blocked = all.where((t) => t.status == 'blocked').length;
+    final (PanelTone tone, String chip) = overdue > 0
+        ? (PanelTone.low, '$overdue overdue')
+        : blocked > 0
+            ? (PanelTone.watch, '$blocked blocked')
+            : (PanelTone.good, 'On track');
+    final share = all.isEmpty ? 0.0 : done / all.length;
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              PanelEyebrow(canManage && state.showAllTasks ? 'Site tasks' : 'My tasks'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure('${open.length} open'),
+          const SizedBox(height: Space.xs),
+          PanelText('$done of ${all.length} done', faint: true),
+          const SizedBox(height: Space.sm),
+          GlowBar(fraction: share, colors: [PanelTone.good.from, PanelTone.good.to], glow: PanelTone.good.glow, onPanel: true, height: 8),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Overdue', '$overdue', tone: overdue > 0 ? PanelAccent.red : PanelInk.ink),
+            GlassStat('Due today', '$dueToday', tone: dueToday > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Blocked', '$blocked', tone: blocked > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Done', '$done', tone: PanelAccent.green),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+/// A task's edge says where it stands: grey to do, blue in progress, red
+/// blocked, green done.
+EdgeTone _edge(String status) => switch (status) {
+      'done' => EdgeTone.green,
+      'blocked' => EdgeTone.red,
+      'in_progress' => EdgeTone.blue,
+      _ => EdgeTone.slate,
+    };
+
 class _TaskRow extends StatelessWidget {
   const _TaskRow({required this.task, required this.notifier});
 
@@ -298,14 +371,10 @@ class _TaskRow extends StatelessWidget {
       label: '${task.title}. ${_statusLabel(task.status)}.'
           '${due == null ? '' : ' ${due.text}.'}'
           '${isUrgent ? ' ${task.priority} priority.' : ''}',
-      child: InkWell(
+      child: EdgeCard(
+        tone: _edge(task.status),
         onTap: () => _showDetail(context),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Space.gutter,
-            vertical: Space.md,
-          ),
-          child: Row(
+        child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
@@ -394,7 +463,6 @@ class _TaskRow extends StatelessWidget {
               ],
             ],
           ),
-        ),
       ),
     );
   }

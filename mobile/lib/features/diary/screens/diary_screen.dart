@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -6,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../diary_provider.dart';
@@ -108,29 +110,7 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
                   Space.giant + MediaQuery.viewInsetsOf(context).bottom,
                 ),
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          DateFormatters.shortDate.format(DateTime.now()),
-                          style: theme.textTheme.titleMedium,
-                        ),
-                      ),
-                      if (locked)
-                        const StatusChip(
-                          label: 'Approved',
-                          icon: Icons.lock_outline,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: Space.xs),
-                  Text(
-                    locked
-                        ? 'This diary has been approved and can no longer be '
-                            'edited.'
-                        : 'Recorded once per day and submitted for approval.',
-                    style: theme.textTheme.labelMedium,
-                  ),
+                  _DiaryPanel(state: state),
                   const SizedBox(height: Space.xxl),
                   const _SectionTitle('Weather'),
                   const SizedBox(height: Space.sm),
@@ -170,8 +150,8 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
                             (state.hoursLost + 0.5).clamp(0, 12).toDouble()),
                   ),
                   const SizedBox(height: Space.xxl),
-                  _SectionTitle('Manpower',
-                      trailing: '${state.totalLabour} on site'),
+                  // The total is on the panel above, live as the counts change.
+                  const _SectionTitle('Manpower'),
                   const SizedBox(height: Space.sm),
                   _Stepper(
                     label: 'Skilled',
@@ -283,7 +263,7 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
                   ],
                   if (state.message != null) ...[
                     const SizedBox(height: Space.xl),
-                    _Note(
+                    NoteCard(
                       icon: Icons.check_circle_outline,
                       tone: status.success,
                       text: state.message!,
@@ -291,7 +271,7 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
                   ],
                   if (state.error != null) ...[
                     const SizedBox(height: Space.xl),
-                    _Note(
+                    NoteCard(
                       icon: Icons.error_outline,
                       tone: status.danger,
                       text: state.error!,
@@ -436,74 +416,54 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-/// A small state marker with an icon — used where a StatusPill would be
-/// overkill because there is only ever one of them on the screen.
-class StatusChip extends StatelessWidget {
-  const StatusChip({super.key, required this.label, required this.icon});
+/// Today's diary on the instrument panel, live as the form is filled in:
+/// where it stands, who is on site, and the hours lost to weather.
+class _DiaryPanel extends StatelessWidget {
+  const _DiaryPanel({required this.state});
 
-  final String label;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final status = context.status;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.sm,
-        vertical: Space.xs,
-      ),
-      decoration: BoxDecoration(
-        color: status.successContainer,
-        borderRadius: Radii.badgeAll,
-        border: Border.all(color: status.success.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: Sizes.iconInline, color: status.onSuccessContainer),
-          const SizedBox(width: Space.xs),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: status.onSuccessContainer,
-                  fontWeight: FontWeight.w600,
-                ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.tone, required this.text});
-
-  final IconData icon;
-  final Color tone;
-  final String text;
+  final DiaryState state;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.10),
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: tone.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final locked = state.status == 'approved';
+    final (PanelTone tone, String chip) = switch (state.status) {
+      'approved' => (PanelTone.good, 'Approved'),
+      'submitted' => (PanelTone.info, 'Submitted'),
+      'rejected' => (PanelTone.low, 'Sent back'),
+      _ => state.diaryId == null ? (PanelTone.watch, 'Not recorded yet') : (PanelTone.neutral, 'Draft'),
+    };
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(icon, size: Sizes.iconInline, color: tone),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurface),
-            ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              PanelEyebrow('Site diary · ${DateFormatters.shortDate.format(clock.now())}'),
+              PanelChip(label: chip, tone: tone),
+            ],
           ),
+          const SizedBox(height: Space.sm),
+          PanelFigure('${state.totalLabour} on site'),
+          const SizedBox(height: Space.xs),
+          PanelText(
+            locked
+                ? 'This diary has been approved and can no longer be edited.'
+                : 'Recorded once per day and submitted for approval.',
+            faint: true,
+          ),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Skilled', '${state.skilledLabour}'),
+            GlassStat('Unskilled', '${state.unskilledLabour}'),
+            GlassStat('Supervisory', '${state.supervisoryLabour}'),
+            GlassStat('Hours lost', state.hoursLost.toStringAsFixed(1),
+                tone: state.hoursLost > 0 ? PanelAccent.amber : PanelInk.ink),
+          ]),
         ],
       ),
     );
