@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/filter_bar.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
@@ -177,21 +178,32 @@ class _SiteOrdersScreenState extends ConsumerState<SiteOrdersScreen> {
       );
     }
 
+    // The panel first, then each order as a card.
     return RefreshIndicator(
       onRefresh: notifier.fetchOrders,
-      child: ListView.separated(
-        // Clears the extended FAB, which would otherwise sit on the last row.
-        padding: const EdgeInsets.only(bottom: 88),
-        itemCount: orders.length,
-        separatorBuilder: (_, __) =>
-            const Divider(indent: Space.gutter, endIndent: Space.gutter),
-        itemBuilder: (context, i) => _OrderRow(
-          order: orders[i],
-          canManage: canManage,
-          onOpen: () => _showOrderDetail(orders[i], canManage),
-          onAcknowledge: () => notifier.acknowledgeOrder(orders[i].id),
-          onComply: () => _showComplyDialog(orders[i].id),
-        ),
+      child: ListView.builder(
+        // Clears the extended FAB, which would otherwise sit on the last card.
+        padding: const EdgeInsets.fromLTRB(Space.gutter, Space.md, Space.gutter, 96),
+        itemCount: orders.length + 1,
+        itemBuilder: (context, i) {
+          if (i == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: Space.lg),
+              child: _OrderBookPanel(orders: state.orders),
+            );
+          }
+          final order = orders[i - 1];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: Space.sm),
+            child: _OrderRow(
+              order: order,
+              canManage: canManage,
+              onOpen: () => _showOrderDetail(order, canManage),
+              onAcknowledge: () => notifier.acknowledgeOrder(order.id),
+              onComply: () => _showComplyDialog(order.id),
+            ),
+          );
+        },
       ),
     );
   }
@@ -508,13 +520,13 @@ class _OrderRow extends StatelessWidget {
       button: true,
       label: '${order.instruction}. '
           '${order.isComplied ? 'Complied' : 'Pending action'}.',
-      child: InkWell(
+      child: EdgeCard(
+        tone: order.isComplied
+            ? EdgeTone.green
+            : order.isPending
+                ? (order.isAcknowledged ? EdgeTone.amber : EdgeTone.red)
+                : EdgeTone.slate,
         onTap: onOpen,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Space.gutter,
-            vertical: Space.md,
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -567,7 +579,64 @@ class _OrderRow extends StatelessWidget {
               ],
             ],
           ),
-        ),
+      ),
+    );
+  }
+}
+
+/// The order book at a glance, on the instrument panel. Under Clause 42.3
+/// an instruction not yet acknowledged is a live exposure, so that is what
+/// the panel lights first.
+class _OrderBookPanel extends StatelessWidget {
+  const _OrderBookPanel({required this.orders});
+
+  final List<SiteOrderItem> orders;
+
+  @override
+  Widget build(BuildContext context) {
+    final unacknowledged = orders.where((o) => o.isPending && !o.isAcknowledged).length;
+    final awaiting = orders.where((o) => o.isPending && o.isAcknowledged).length;
+    final complied = orders.where((o) => o.isComplied).length;
+    final open = unacknowledged + awaiting;
+    final (PanelTone tone, String chip) = unacknowledged > 0
+        ? (PanelTone.low, '$unacknowledged not acknowledged')
+        : awaiting > 0
+            ? (PanelTone.watch, '$awaiting awaiting compliance')
+            : (PanelTone.good, 'All complied');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Site order book'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure('$open open'),
+          const SizedBox(height: Space.xs),
+          PanelText('$complied of ${orders.length} complied with.', faint: true),
+          const SizedBox(height: Space.sm),
+          GlowBar(
+            fraction: orders.isEmpty ? 0 : complied / orders.length,
+            colors: [PanelTone.good.from, PanelTone.good.to],
+            glow: PanelTone.good.glow,
+            onPanel: true,
+            height: 8,
+          ),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Not acknowledged', '$unacknowledged', tone: unacknowledged > 0 ? PanelAccent.red : PanelInk.ink),
+            GlassStat('Awaiting compliance', '$awaiting', tone: awaiting > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Complied', '$complied', tone: PanelAccent.green),
+          ]),
+        ],
       ),
     );
   }

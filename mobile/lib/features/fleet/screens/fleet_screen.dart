@@ -6,6 +6,7 @@ import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
@@ -280,7 +281,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen>
         ),
         children: [
           if (!canManage) ...[
-            _Note(
+            NoteCard(
               icon: Icons.lock_outline,
               tone: status.warning,
               text: 'You have read-only access to fleet records.',
@@ -412,30 +413,14 @@ class _FleetScreenState extends ConsumerState<FleetScreen>
           // The figure the log is actually for, computed as they type.
           if (net > 0) ...[
             const SizedBox(height: Space.md),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Space.md,
-                vertical: Space.sm,
-              ),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer,
-                borderRadius: Radii.controlAll,
-              ),
+            HeroPanel(
+              tone: PanelTone.info,
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    _isPlant ? 'Hours worked' : 'Distance run',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onPrimaryContainer,
-                    ),
-                  ),
-                  Text(
-                    _isPlant ? '$net h' : '$net km',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: theme.colorScheme.onPrimaryContainer,
-                    ),
-                  ),
+                  PanelIcon(icon: _isPlant ? Icons.schedule : Icons.route_outlined),
+                  const SizedBox(width: Space.sm),
+                  Expanded(child: PanelEyebrow(_isPlant ? 'Hours worked' : 'Distance run')),
+                  PanelFigure(_isPlant ? '$net h' : '$net km', size: 22),
                 ],
               ),
             ),
@@ -526,7 +511,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen>
 
           if (state.message != null) ...[
             const SizedBox(height: Space.lg),
-            _Note(
+            NoteCard(
               icon: Icons.check_circle_outline,
               tone: status.success,
               text: state.message!,
@@ -534,7 +519,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen>
           ],
           if (state.error != null) ...[
             const SizedBox(height: Space.lg),
-            _Note(
+            NoteCard(
               icon: Icons.error_outline,
               tone: status.danger,
               text: state.error!,
@@ -595,14 +580,71 @@ class _FleetScreenState extends ConsumerState<FleetScreen>
       );
     }
 
+    // The panel first, then each log as a card.
     return RefreshIndicator(
       onRefresh: notifier.init,
-      child: ListView.separated(
-        padding: const EdgeInsets.only(bottom: Space.huge),
-        itemCount: state.recentLogs.length,
-        separatorBuilder: (_, __) =>
-            const Divider(indent: Space.gutter, endIndent: Space.gutter),
-        itemBuilder: (context, i) => _LogRow(log: state.recentLogs[i]),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(Space.gutter, Space.lg, Space.gutter, Space.huge),
+        itemCount: state.recentLogs.length + 1,
+        itemBuilder: (context, i) => i == 0
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: Space.lg),
+                child: _RecentPanel(logs: state.recentLogs),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(bottom: Space.sm),
+                child: _LogRow(log: state.recentLogs[i - 1]),
+              ),
+      ),
+    );
+  }
+}
+
+/// The recent logs at a glance, on the instrument panel: how many, the
+/// hours and km they carry, the diesel put in, and any breakdowns.
+class _RecentPanel extends StatelessWidget {
+  const _RecentPanel({required this.logs});
+
+  final List<FleetLogItem> logs;
+
+  static String _n(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+
+  @override
+  Widget build(BuildContext context) {
+    final hours = logs.fold<double>(0, (s, l) => s + (l.hoursWorked ?? 0));
+    final km = logs.fold<double>(0, (s, l) => s + (l.distanceKm ?? 0));
+    final diesel = logs.fold<double>(0, (s, l) => s + (l.fuelLitres ?? 0));
+    final breakdowns = logs.where((l) => l.breakdown).length;
+    final (PanelTone tone, String chip) = breakdowns > 0
+        ? (PanelTone.low, breakdowns == 1 ? '1 breakdown' : '$breakdowns breakdowns')
+        : (PanelTone.good, 'No breakdowns');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Recent logs'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(logs.length == 1 ? '1 log' : '${logs.length} logs'),
+          const SizedBox(height: Space.xs),
+          const PanelText('Plant and vehicles, newest first.', faint: true),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Plant hours', _n(hours), tone: PanelAccent.blue),
+            GlassStat('Vehicle km', _n(km), tone: PanelAccent.violet),
+            GlassStat('Diesel L', _n(diesel), tone: PanelAccent.amber),
+            GlassStat('Breakdowns', '$breakdowns', tone: breakdowns > 0 ? PanelAccent.red : PanelInk.ink),
+          ]),
+        ],
       ),
     );
   }
@@ -628,11 +670,14 @@ class _LogRow extends StatelessWidget {
     final what = isPlant ? log.workDescription : log.purpose;
     final who = log.operator ?? log.driver;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.gutter,
-        vertical: Space.md,
-      ),
+    // Blue for plant, violet for a vehicle, red when it broke down.
+    final edge = log.breakdown
+        ? EdgeTone.red
+        : isPlant
+            ? EdgeTone.blue
+            : EdgeTone.violet;
+    return EdgeCard(
+      tone: edge,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -666,14 +711,14 @@ class _LogRow extends StatelessWidget {
               if (log.hoursWorked != null)
                 Text(
                   '${log.hoursWorked} h',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(color: theme.colorScheme.primary),
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(color: edge.from, fontWeight: FontWeight.w800),
                 ),
               if (log.distanceKm != null)
                 Text(
                   '${log.distanceKm} km',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(color: theme.colorScheme.primary),
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(color: edge.from, fontWeight: FontWeight.w800),
                 ),
               if ((log.fuelLitres ?? 0) > 0)
                 Text(
@@ -713,41 +758,6 @@ class _LogRow extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(color: status.danger),
             ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.tone, required this.text});
-
-  final IconData icon;
-  final Color tone;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.10),
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: tone.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: Sizes.iconInline, color: tone),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurface),
-            ),
-          ),
         ],
       ),
     );

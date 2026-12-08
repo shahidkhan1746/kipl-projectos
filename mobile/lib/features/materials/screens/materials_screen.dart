@@ -5,6 +5,7 @@ import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../materials_provider.dart';
@@ -189,7 +190,7 @@ class _MaterialsScreenState extends ConsumerState<MaterialsScreen>
         ),
         children: [
           if (!canManage) ...[
-            _Note(
+            NoteCard(
               icon: Icons.lock_outline,
               tone: status.warning,
               text: 'You have read-only access to material records.',
@@ -197,7 +198,7 @@ class _MaterialsScreenState extends ConsumerState<MaterialsScreen>
             const SizedBox(height: Space.lg),
           ],
 
-          _Note(
+          NoteCard(
             icon: Icons.verified_outlined,
             tone: theme.colorScheme.primary,
             text: 'Tender Clause 55: daily record of material receipt, '
@@ -312,7 +313,7 @@ class _MaterialsScreenState extends ConsumerState<MaterialsScreen>
 
           if (state.message != null) ...[
             const SizedBox(height: Space.lg),
-            _Note(
+            NoteCard(
               icon: Icons.check_circle_outline,
               tone: status.success,
               text: state.message!,
@@ -320,7 +321,7 @@ class _MaterialsScreenState extends ConsumerState<MaterialsScreen>
           ],
           if (state.error != null) ...[
             const SizedBox(height: Space.lg),
-            _Note(
+            NoteCard(
               icon: Icons.error_outline,
               tone: status.danger,
               text: state.error!,
@@ -384,14 +385,71 @@ class _MaterialsScreenState extends ConsumerState<MaterialsScreen>
       );
     }
 
+    // The panel first, then each entry as a card.
     return RefreshIndicator(
       onRefresh: notifier.fetchMaterials,
-      child: ListView.separated(
-        padding: const EdgeInsets.only(bottom: Space.huge),
-        itemCount: state.records.length,
-        separatorBuilder: (_, __) =>
-            const Divider(indent: Space.gutter, endIndent: Space.gutter),
-        itemBuilder: (context, i) => _RegisterRow(record: state.records[i]),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(Space.gutter, Space.lg, Space.gutter, Space.huge),
+        itemCount: state.records.length + 1,
+        itemBuilder: (context, i) => i == 0
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: Space.lg),
+                child: _RegisterPanel(records: state.records),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(bottom: Space.sm),
+                child: _RegisterRow(record: state.records[i - 1]),
+              ),
+      ),
+    );
+  }
+}
+
+/// The register at a glance, on the instrument panel. Materials come in
+/// different units (bags, tonnes, cubic metres), so nothing is added across
+/// them: the panel counts the materials, the entries, the deliveries, and
+/// how many are running a negative balance.
+class _RegisterPanel extends StatelessWidget {
+  const _RegisterPanel({required this.records});
+
+  final List<MaterialRecord> records;
+
+  @override
+  Widget build(BuildContext context) {
+    final materials = records.map((r) => r.material.trim().toLowerCase()).toSet().length;
+    final deliveries = records.where((r) => r.receivedQty > 0).length;
+    final issues = records.where((r) => r.consumedQty > 0).length;
+    final short = records.where((r) => r.balanceQty < 0).length;
+    final (PanelTone tone, String chip) = short > 0
+        ? (PanelTone.low, short == 1 ? '1 below zero' : '$short below zero')
+        : (PanelTone.good, 'All balances in hand');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Material register'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(materials == 1 ? '1 material' : '$materials materials'),
+          const SizedBox(height: Space.xs),
+          const PanelText('Gate receipts against consumption, newest first.', faint: true),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Entries', '${records.length}'),
+            GlassStat('Deliveries', '$deliveries', tone: PanelAccent.green),
+            GlassStat('Used', '$issues', tone: PanelAccent.amber),
+            GlassStat('Below zero', '$short', tone: short > 0 ? PanelAccent.red : PanelInk.ink),
+          ]),
+        ],
       ),
     );
   }
@@ -418,11 +476,18 @@ class _RegisterRow extends StatelessWidget {
       if (record.ueedRep?.isNotEmpty == true) 'UEED ${record.ueedRep}',
     ].join(' · ');
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.gutter,
-        vertical: Space.md,
-      ),
+    // Red when the balance has gone below zero; otherwise green for a
+    // delivery, amber for use, blue for a day with both.
+    final short = record.balanceQty < 0;
+    final edge = short
+        ? EdgeTone.red
+        : record.receivedQty > 0 && record.consumedQty > 0
+            ? EdgeTone.blue
+            : record.receivedQty > 0
+                ? EdgeTone.green
+                : EdgeTone.amber;
+    return EdgeCard(
+      tone: edge,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -453,10 +518,9 @@ class _RegisterRow extends StatelessWidget {
               Text(
                 'Balance ${record.balanceQty >= 0 ? '+' : ''}'
                 '${record.balanceQty} $unit',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: record.balanceQty < 0
-                      ? status.danger
-                      : theme.colorScheme.primary,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: short ? status.danger : edge.from,
                 ),
               ),
               if (record.receivedQty > 0)
@@ -486,42 +550,6 @@ class _RegisterRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-/// A tinted line of context or feedback.
-class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.tone, required this.text});
-
-  final IconData icon;
-  final Color tone;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.10),
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: tone.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: Sizes.iconInline, color: tone),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurface),
-            ),
-          ),
         ],
       ),
     );
