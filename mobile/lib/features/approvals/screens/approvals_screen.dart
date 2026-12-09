@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../approvals_provider.dart';
 
@@ -55,8 +56,10 @@ class ApprovalsScreen extends ConsumerWidget {
                     ),
                     sliver: SliverList.list(
                       children: [
+                        _ApprovalsPanel(state: state),
+                        const SizedBox(height: Space.lg),
                         if (state.message != null) ...[
-                          _Note(
+                          NoteCard(
                             icon: Icons.check_circle_outline,
                             tone: context.status.success,
                             text: state.message!,
@@ -64,7 +67,7 @@ class ApprovalsScreen extends ConsumerWidget {
                           const SizedBox(height: Space.lg),
                         ],
                         if (state.error != null) ...[
-                          _Note(
+                          NoteCard(
                             icon: Icons.error_outline,
                             tone: context.status.danger,
                             text: state.error!,
@@ -146,28 +149,50 @@ class _QueueClear extends StatelessWidget {
   const _QueueClear();
 
   @override
+  Widget build(BuildContext context) => NoteCard(
+        icon: Icons.check_circle_outline,
+        tone: context.status.success,
+        text: 'Every submitted diary has been signed off.',
+      );
+}
+
+/// The queue at a glance, on the instrument panel: diaries waiting on your
+/// signature, and what is outstanding in the registers you audit.
+class _ApprovalsPanel extends StatelessWidget {
+  const _ApprovalsPanel({required this.state});
+
+  final ApprovalsState state;
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final status = context.status;
-    return Container(
-      padding: const EdgeInsets.all(Space.xl),
-      decoration: BoxDecoration(
-        color: status.successContainer,
-        borderRadius: Radii.cardAll,
-        border: Border.all(color: status.success.withValues(alpha: 0.35)),
-      ),
-      child: Row(
+    final waiting = state.pendingDiaries.length;
+    final (PanelTone tone, String chip) = waiting > 0
+        ? (PanelTone.watch, 'Waiting on you')
+        : (PanelTone.good, 'Queue clear');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(Icons.check_circle_outline,
-              size: Sizes.icon, color: status.onSuccessContainer),
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: Text(
-              'Every submitted diary has been signed off.',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: status.onSuccessContainer),
-            ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Approvals'),
+              PanelChip(label: chip, tone: tone),
+            ],
           ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(waiting == 1 ? '1 diary to sign' : '$waiting diaries to sign'),
+          const SizedBox(height: Space.md),
+          GlassStatRow(maxPerRow: 3, stats: [
+            GlassStat('Diaries', '$waiting', tone: waiting > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Open NCRs', '${state.openNcrsCount}', tone: state.openNcrsCount > 0 ? PanelAccent.red : PanelInk.ink),
+            GlassStat('Orders pending', '${state.pendingOrdersCount}',
+                tone: state.pendingOrdersCount > 0 ? PanelAccent.amber : PanelInk.ink),
+          ]),
         ],
       ),
     );
@@ -197,14 +222,11 @@ class _PendingDiaryCard extends StatelessWidget {
     final date = DateFormatters.formatIndian(DateTime.tryParse(diary.date));
     final hoursLost = diary.hoursLostWeather ?? 0;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: Space.md),
-      padding: const EdgeInsets.all(Space.lg),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: Radii.cardAll,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
+    // Amber: waiting on a decision.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.md),
+      child: EdgeCard(
+      tone: EdgeTone.amber,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -247,6 +269,7 @@ class _PendingDiaryCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -347,41 +370,6 @@ class _SectionTitle extends StatelessWidget {
         if (trailing != null)
           Text(trailing!, style: theme.textTheme.labelMedium),
       ],
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.tone, required this.text});
-
-  final IconData icon;
-  final Color tone;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.10),
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: tone.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: Sizes.iconInline, color: tone),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurface),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
