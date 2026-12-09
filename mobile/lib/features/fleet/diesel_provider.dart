@@ -190,6 +190,8 @@ class MachineUse {
 /// payments in, diesel taken (purchases in the register and deliveries from
 /// before it), and what is left.
 class PumpSummary {
+  /// The station a payment from this card is booked to.
+  final String? supplierId;
   final String supplierName;
   final double? rate;
   final double paid;
@@ -208,6 +210,7 @@ class PumpSummary {
   final int payments;
 
   const PumpSummary({
+    this.supplierId,
     required this.supplierName,
     this.rate,
     required this.paid,
@@ -232,6 +235,7 @@ class PumpSummary {
     final supplier = json['supplier'] as Map? ?? {};
     final last = json['lastPayment'] as Map?;
     return PumpSummary(
+      supplierId: supplier['id'] as String?,
       supplierName: supplier['name'] as String? ?? 'The pump',
       rate: jsonDouble(supplier['rate']),
       paid: jsonDouble(json['paid']) ?? 0,
@@ -588,6 +592,8 @@ class DieselNotifier extends StateNotifier<DieselState> {
     String? reference,
     String? remarks,
     String? receiptPath,
+    String? supplierId,
+    String? requestKey,
   }) async {
     if (_projectId == null || _projectId.isEmpty) {
       state = state.copyWith(error: 'Your project assignment is missing. Contact an administrator.');
@@ -611,6 +617,10 @@ class DieselNotifier extends StateNotifier<DieselState> {
       }
       final response = await _dio.post(ApiEndpoints.fuelPayments, data: {
         'projectId': _projectId,
+        // The station shown on the card, not whichever is the default when this arrives.
+        if (supplierId != null) 'supplierId': supplierId,
+        // Same key on a retry after a lost reply, so the payment is saved once.
+        if (requestKey != null) 'requestKey': requestKey,
         'date': date,
         'amount': amount,
         if (mode != null) 'mode': mode,

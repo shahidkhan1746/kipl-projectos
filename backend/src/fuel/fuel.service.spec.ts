@@ -29,6 +29,11 @@ function memoryRepo<T extends { id?: string }>(rows: T[]) {
       return found[0] ?? null
     }),
     create: jest.fn((d: any) => ({ ...d })),
+    update: jest.fn(async (where: any, patch: any) => {
+      const hit = rows.filter(r => matches(r, where))
+      for (const r of hit) Object.assign(r, patch)
+      return { affected: hit.length }
+    }),
     save: jest.fn(async (d: any) => {
       if (!d.id) { d.id = `id${++seq}`; d.createdAt = new Date(2026, 10, 1, 0, 0, seq); rows.push(d) }
       return d
@@ -285,6 +290,19 @@ describe('FuelService pump account', () => {
     await expect(service.attachReceipt(entry.id, { projectId: PROJECT, receiptUrl: url }, user)).rejects.toThrow('voided')
     payments.rows.push({ id: 'lift1', projectId: PROJECT, supplierId: 'hfs', entryType: 'lift', date: '2026-11-04', amount: 19284, voidedAt: null })
     await expect(service.attachReceipt('lift1', { projectId: PROJECT, receiptUrl: url }, user)).rejects.toThrow('Payment not found')
+  })
+
+  it('saves a payment once when the same form is sent twice (its reply lost on the way back)', async () => {
+    const { service, payments } = setup({ pump: true })
+    const first = await service.createPayment(payment({ requestKey: 'pay-6f1c2a9e-01' }), user)
+    const again = await service.createPayment(payment({ requestKey: 'pay-6f1c2a9e-01' }), user)
+    expect(again.entry.id).toBe(first.entry.id)
+    expect(again.warnings).toEqual([])
+    expect(payments.rows.filter(r => r.entryType === 'payment')).toHaveLength(1)
+    // A new form is a new payment, flagged as a possible duplicate as before.
+    const other = await service.createPayment(payment({ requestKey: 'pay-6f1c2a9e-02' }), user)
+    expect(other.entry.id).not.toBe(first.entry.id)
+    expect(other.warnings[0].kind).toBe('possible_duplicate')
   })
 
   it('takes only a web address as a receipt, so a link can never run script', async () => {

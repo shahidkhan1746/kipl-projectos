@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -47,6 +49,10 @@ class _PumpPaymentSheetState extends ConsumerState<PumpPaymentSheet> {
   bool _saving = false;
   String? _error;
 
+  /// One per form: pressing Save again after a lost reply sends the same key,
+  /// and the server answers with the payment already saved.
+  final _requestKey = 'pay-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32).toRadixString(16)}';
+
   @override
   void dispose() {
     for (final c in [_amount, _reference, _remarks]) {
@@ -60,7 +66,8 @@ class _PumpPaymentSheetState extends ConsumerState<PumpPaymentSheet> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
-      firstDate: DateTime(now.year - 1),
+      // The server takes any past date; old payments are entered late too.
+      firstDate: DateTime(2020),
       lastDate: now,
     );
     if (picked != null) setState(() => _date = picked);
@@ -89,6 +96,8 @@ class _PumpPaymentSheetState extends ConsumerState<PumpPaymentSheet> {
       reference: _reference.text,
       remarks: _remarks.text,
       receiptPath: _receipt?.path,
+      supplierId: widget.pump.supplierId,
+      requestKey: _requestKey,
     );
     if (!mounted) return;
     if (ok) {

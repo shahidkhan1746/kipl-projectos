@@ -67,6 +67,8 @@ export class FuelPaymentDto {
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string | null
   /** The bank's confirmation or the cheque, from POST /fuel/payments/upload. */
   @IsOptional() @IsString() @MaxLength(1000) @Matches(RECEIPT_URL, { message: 'The receipt must be a file uploaded to the app' }) receiptUrl?: string | null
+  /** One per payment form, so a retry after a lost reply is not saved twice. */
+  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9-]{8,64}$/, { message: 'Invalid request key' }) requestKey?: string | null
 }
 
 /** A receipt for a payment already recorded (one recorded before receipts could be uploaded). */

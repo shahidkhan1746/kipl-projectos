@@ -273,12 +273,26 @@ export class FuelService {
     const amount = Math.round(Number(dto.amount) * 100) / 100
     if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Enter the amount paid')
     const reference = text(dto.reference)
+    // The same form sent again (its reply was lost on the way back): answer with
+    // the payment already saved rather than saving it a second time.
+    const requestKey = text(dto.requestKey)
+    const replay = async () => requestKey ? this.supplierEntries.findOne({ where: { projectId: dto.projectId, requestKey } }) : null
+    const already = await replay()
+    if (already) return { entry: serialisePayment(already), warnings: [] }
     const earlier = await this.supplierEntries.find({ where: { projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', voidedAt: IsNull() } })
-    const saved = await this.supplierEntries.save(this.supplierEntries.create({
-      projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', date, amount,
-      litres: null, rate: null, mode: dto.mode ?? null, reference, remarks: text(dto.remarks),
-      receiptUrl: text(dto.receiptUrl), recordedById: user.id, recordedByName: user.name ?? null,
-    }))
+    let saved: FuelSupplierEntry
+    try {
+      saved = await this.supplierEntries.save(this.supplierEntries.create({
+        projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', date, amount,
+        litres: null, rate: null, mode: dto.mode ?? null, reference, remarks: text(dto.remarks),
+        receiptUrl: text(dto.receiptUrl), requestKey, recordedById: user.id, recordedByName: user.name ?? null,
+      }))
+    } catch (error) {
+      // Two copies racing: the other one won, and it is the same payment.
+      const won = await replay()
+      if (won) return { entry: serialisePayment(won), warnings: [] }
+      throw error
+    }
     const warnings: { kind: 'possible_duplicate'; message: string }[] = []
     const same = earlier.find(e => (reference && normaliseName(e.reference) === normaliseName(reference)) || (e.date === date && Number(e.amount) === amount))
     if (same) {
@@ -293,8 +307,11 @@ export class FuelService {
     const existing = await this.supplierEntries.findOne({ where: { id, projectId: dto.projectId, entryType: 'payment' } })
     if (!existing) throw new NotFoundException('Payment not found')
     if (existing.voidedAt) throw new BadRequestException('This payment is voided')
-    existing.receiptUrl = dto.receiptUrl.trim()
-    return serialisePayment(await this.supplierEntries.save(existing))
+    // Only the receipt column, and only while the payment is still live: a
+    // void saved meanwhile is never overwritten by this.
+    const result = await this.supplierEntries.update({ id, projectId: dto.projectId, entryType: 'payment', voidedAt: IsNull() }, { receiptUrl: dto.receiptUrl.trim() })
+    if (!result.affected) throw new BadRequestException('This payment is voided')
+    return serialisePayment((await this.supplierEntries.findOne({ where: { id } }))!)
   }
 
   async voidPayment(id: string, dto: FuelVoidDto, user: User) {

@@ -259,7 +259,7 @@ function AttachReceipt({ line, projectId, onDone }: { line: PumpLine; projectId:
     <button type="button" className="dz-linkbtn dz-receipt-link" disabled={mutation.isPending} onClick={() => input.current?.click()}>
       <Receipt size={13} />{mutation.isPending ? 'Uploading…' : 'Attach receipt'}
     </button>
-    <input ref={input} type="file" accept="image/*,application/pdf" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) mutation.mutate(f) }} />
+    <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) mutation.mutate(f) }} />
   </>
 }
 
@@ -337,7 +337,7 @@ function PumpStat({ icon, tone, label, value, sub }: { icon: ReactNode; tone: st
 /** Receipts are photos or PDFs, and a phone photo of a bank screen is well under this. */
 const RECEIPT_MAX_MB = 20
 const receiptProblem = (f: File | null) =>
-  !f ? null : !/^image\/|^application\/pdf$/.test(f.type) && !/\.(jpe?g|png|webp|heic|pdf)$/i.test(f.name) ? 'Choose a photo or a PDF of the receipt'
+  !f ? null : !/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.type) ? 'Choose a photo (JPEG, PNG or WebP) or a PDF of the receipt'
     : f.size > RECEIPT_MAX_MB * 1024 * 1024 ? `The receipt is over ${RECEIPT_MAX_MB} MB` : null
 
 function PaymentDialog({ pump, projectId, today, onClose, onSaved }: { pump: PumpAccount; projectId: string; today: string; onClose: () => void; onSaved: () => void }) {
@@ -347,12 +347,14 @@ function PaymentDialog({ pump, projectId, today, onClose, onSaved }: { pump: Pum
   const [reference, setReference] = useState('')
   const [remarks, setRemarks] = useState('')
   const [receipt, setReceipt] = useState<File | null>(null)
+  // One per form: Save pressed again after a lost reply is the same payment.
+  const [requestKey] = useState(() => `pay-${crypto.randomUUID()}`)
   const value = Number(amount)
   const mutation = useMutation({
     // The receipt goes up first, so a payment is never saved pointing at a file that failed.
     mutationFn: async () => {
       const receiptUrl = receipt ? (await fuelApi.uploadPaymentReceipt(receipt)).data.url : null
-      return (await fuelApi.createPayment({ projectId, supplierId: pump.supplier.id, date, amount: value, mode: mode || null, reference: reference.trim() || null, remarks: remarks.trim() || null, receiptUrl })).data
+      return (await fuelApi.createPayment({ projectId, supplierId: pump.supplier.id, date, amount: value, mode: mode || null, reference: reference.trim() || null, remarks: remarks.trim() || null, receiptUrl, requestKey })).data
     },
     onSuccess: saved => {
       toast.success(`${rupees(value)} paid to ${pump.supplier.name}`)
@@ -373,7 +375,7 @@ function PaymentDialog({ pump, projectId, today, onClose, onSaved }: { pump: Pum
       </div>
       <label>Remarks<textarea maxLength={1000} value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="e.g. Advance for December" /></label>
       <label>Bank receipt or cheque (photo or PDF)
-        <input type="file" accept="image/*,application/pdf" onChange={e => setReceipt(e.target.files?.[0] ?? null)} />
+        <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e => setReceipt(e.target.files?.[0] ?? null)} />
         {badReceipt ? <small className="dz-field-error">{badReceipt}</small> : <small>Optional. Kept with the payment, for accounts and audit.</small>}
       </label>
       {value > 0 && <p className="dz-note">The advance goes from {rupees(pump.balance)} to {rupees(pump.balance + value)}{pump.supplier.rate ? `, about ${litres(Math.floor((pump.balance + value) / pump.supplier.rate))} of diesel at ₹${perLitre(pump.supplier.rate)}` : ''}.</p>}

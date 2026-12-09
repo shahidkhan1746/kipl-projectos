@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common'
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, ServiceUnavailableException, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common'
 import { FileInterceptor } from '@nestjs/platform-express'
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard'
 import { RolesGuard } from '../auth/guards/roles.guard'
@@ -13,6 +13,10 @@ const RECORD = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PROJECT_MANAGER, 
 const MANAGE = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PROJECT_MANAGER]
 const READ = [...RECORD, UserRole.ACCOUNTS, UserRole.ACCOUNTANT]
 /** Money paid to the pump, and its price: managers and accounts, not the site. */
+/** Receipts: a photo or a PDF, at most 20 MB. */
+const RECEIPT_MAX_BYTES = 20 * 1024 * 1024
+const RECEIPT_TYPES = /^(image\/(jpeg|png|webp)|application\/pdf)$/i
+
 const PAY = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PROJECT_MANAGER, UserRole.ACCOUNTS, UserRole.ACCOUNTANT]
 
 @Controller('fuel')
@@ -35,9 +39,27 @@ export class FuelController {
   @Post('payments') @Roles(...PAY)
   createPayment(@Body() dto: FuelPaymentDto, @Request() req: { user: User }) { return this.service.createPayment(dto, req.user) }
 
-  /** A payment's receipt, a photo or PDF of the bank's confirmation or the cheque. Returns { url } to send with the payment. */
-  @Post('payments/upload') @Roles(...PAY) @UseInterceptors(FileInterceptor('file'))
-  uploadReceipt(@UploadedFile() file: any) { return this.storage.upload(file, 'fuel-payments') }
+  /**
+   * A payment's receipt, a photo or PDF of the bank's confirmation or the
+   * cheque. Returns { url } to send with the payment. Limited before the file
+   * is buffered: 20 MB, and JPEG, PNG, WebP or PDF only (no SVG, which can
+   * carry script). Refused unless it lands in durable storage: the server's
+   * own disk is wiped on every deploy, and a receipt link that dies is worse
+   * than none.
+   */
+  @Post('payments/upload') @Roles(...PAY)
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: RECEIPT_MAX_BYTES, files: 1 },
+    fileFilter: (_req, file, done) => done(RECEIPT_TYPES.test(file.mimetype) ? null : new BadRequestException('A receipt must be a photo (JPEG, PNG or WebP) or a PDF'), RECEIPT_TYPES.test(file.mimetype)),
+  }))
+  async uploadReceipt(@UploadedFile() file: any) {
+    if (!file) throw new BadRequestException('Choose the receipt to upload')
+    const stored = await this.storage.upload(file, 'fuel-payments')
+    if (!/^https?:\/\//i.test(stored.url) || (process.env.NODE_ENV === 'production' && stored.url.includes('/api/v1/files?'))) {
+      throw new ServiceUnavailableException('Receipt storage is not available right now (Cloudinary or S3 under Settings, Storage). The payment can be saved without the receipt and the receipt attached later.')
+    }
+    return stored
+  }
 
   @Post('payments/:id/receipt') @Roles(...PAY)
   attachReceipt(@Param('id', ParseUUIDPipe) id: string, @Body() dto: FuelPaymentReceiptDto, @Request() req: { user: User }) {

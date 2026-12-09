@@ -34,8 +34,10 @@ class _SeededDiesel extends DieselNotifier {
     String? reference,
     String? remarks,
     String? receiptPath,
+    String? supplierId,
+    String? requestKey,
   }) async {
-    _paid.add({'date': date, 'amount': amount, 'mode': mode, 'reference': reference, 'remarks': remarks, 'receiptPath': receiptPath});
+    _paid.add({'date': date, 'amount': amount, 'mode': mode, 'reference': reference, 'remarks': remarks, 'receiptPath': receiptPath, 'supplierId': supplierId, 'requestKey': requestKey});
     return true;
   }
 }
@@ -497,7 +499,7 @@ void main() {
       await t.enterText(find.descendant(of: find.byKey(const ValueKey('payAmount')), matching: find.byType(TextField)), '1000000');
       await t.enterText(find.descendant(of: find.byKey(const ValueKey('payReference')), matching: find.byType(TextField)), '815394703');
       await t.pumpAndSettle();
-      expect(find.textContaining('The advance goes from'), findsOneWidget);
+      expect(find.text('The advance goes from ${rupeesLabel(_pump.balance)} to ${rupeesLabel(_pump.balance + 1000000)}.'), findsOneWidget);
       await t.scrollUntilVisible(find.text('Save payment'), 200,
           scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
       await t.tap(find.text('Save payment'));
@@ -506,6 +508,7 @@ void main() {
       expect(_paid.single, containsPair('mode', 'NEFT'));
       expect(_paid.single, containsPair('reference', '815394703'));
       expect(_paid.single['receiptPath'], isNull);
+      expect(_paid.single['requestKey'], startsWith('pay-'));
       // The sheet closes once saved.
       expect(find.text('Payment to Hazratbal Filling Station'), findsNothing);
     });

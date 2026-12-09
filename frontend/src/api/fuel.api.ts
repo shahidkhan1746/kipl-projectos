@@ -113,7 +113,7 @@ export interface FuelEntryWrite {
 }
 export type FuelMachineWrite = Omit<FuelMachine, 'id' | 'assetId'> & { assetId?: string | null }
 export interface SavedFuelEntry { entry: FuelEntry; warnings: { kind: string; message: string }[] }
-export interface FuelPaymentWrite { projectId: string; supplierId?: string | null; date: string; amount: number; mode?: PaymentMode | null; reference?: string | null; remarks?: string | null; receiptUrl?: string | null }
+export interface FuelPaymentWrite { projectId: string; supplierId?: string | null; date: string; amount: number; mode?: PaymentMode | null; reference?: string | null; remarks?: string | null; receiptUrl?: string | null; requestKey?: string | null }
 export interface FuelSupplierWrite { projectId: string; name: string; rate?: number | null; isDefault?: boolean; active?: boolean }
 
 export const fuelApi = {
