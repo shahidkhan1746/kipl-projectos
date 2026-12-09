@@ -30,7 +30,7 @@ describe('QaService - Cube Tests Laboratory', () => {
         return item
       }),
       findOne: jest.fn(async ({ where }: any) => {
-        return cubesInDb.find(c => c.id === where.id) || null
+        return cubesInDb.find(c => Object.entries(where).every(([k, v]) => c[k] === v)) || null
       }),
       delete: jest.fn(async (id: string) => {
         cubesInDb = cubesInDb.filter(c => c.id !== id)
@@ -74,6 +74,24 @@ describe('QaService - Cube Tests Laboratory', () => {
     expect(cube.status28d).toBe('PENDING')
     expect(cube.overallStatus).toBe('CAST')
     expect(cubesInDb).toHaveLength(1)
+  })
+
+  it('records a cast once when the same set is sent again', async () => {
+    const cast = {
+      projectId: 'proj-1',
+      sampleCode: 'C-014',
+      pourLocation: 'Aeration Tank 1, raft bay 3',
+      grade: 'M25',
+      castDate: '2026-12-09',
+    }
+    const first = await service.createCubeTest(cast)
+    // The app's offline queue replaying a POST whose reply was lost.
+    const again = await service.createCubeTest(cast)
+    expect(again.id).toBe(first.id)
+    expect(cubesInDb).toHaveLength(1)
+    // Same number, another pour: a different set, not merged into the first.
+    await service.createCubeTest({ ...cast, pourLocation: 'Inlet chamber walls' })
+    expect(cubesInDb).toHaveLength(2)
   })
 
   it('records 7-day break, converts kN to MPa, predicts 28d strength, and marks ON_TRACK', async () => {

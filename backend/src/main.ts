@@ -32,6 +32,11 @@ async function bootstrap() {
   // common/user-throttler.guard.ts).
   app.set('trust proxy', true);
 
+  // Photos taken without signal travel inside the record as base64 when the
+  // phone reconnects (QA inspections and NCRs). The parser's default 100 kB
+  // refused a single phone photo, so those records could never sync.
+  app.useBodyParser('json', { limit: '10mb' });
+
   // Global exception filter — sanitized uniform error responses and persistent database logging
   let systemLogsService: SystemLogsService | undefined;
   try {

@@ -551,8 +551,11 @@ class QaNotifier extends StateNotifier<QaState> {
                   'Could not save offline — you may have been signed out. Reconnect and try again.');
           return false;
         }
+        // The queued request keeps its photos; the next inspection must not.
         state = state.copyWith(
           isSubmitting: false,
+          photoUrls: const [],
+          pendingPhotos: const [],
           message: 'Saved offline. Will sync automatically once connected.',
         );
         return true;

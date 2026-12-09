@@ -364,8 +364,10 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
     setState(() => _tried = true);
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final loads = breakLoads([for (final c in _loads) c.text]);
-    if (loads.isEmpty) {
-      setState(() => _error = 'Enter at least one crushing load.');
+    // Three, as on the website: a result from one or two cubes would sit in
+    // the register looking like a full set.
+    if (loads.length != 3) {
+      setState(() => _error = 'Enter all three crushing loads. IS 456 tests three cubes at each age.');
       return;
     }
     setState(() => _error = null);
@@ -582,7 +584,8 @@ class _LiveVerdict extends StatelessWidget {
     } else if (loads.length < 3) {
       children.addAll([
         const SizedBox(height: Space.xs),
-        Text('IS 456 takes three cubes at each age.', style: theme.textTheme.bodySmall),
+        Text('All three are needed to save: IS 456 tests three cubes at each age.',
+            style: theme.textTheme.bodySmall),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);

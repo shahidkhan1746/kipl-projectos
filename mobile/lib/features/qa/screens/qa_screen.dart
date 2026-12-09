@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -71,6 +73,13 @@ class _QaScreenState extends ConsumerState<QaScreen>
   String _ncrSeverity = 'minor';
   final List<QaPhoto> _ncrPhotos = [];
   bool _ncrPhotoBusy = false;
+
+  /// One per NCR draft: a resend after a lost reply, or the offline queue's
+  /// replay, carries it and the server answers with the NCR already raised.
+  String _ncrRequestKey = _newNcrKey();
+
+  static String _newNcrKey() =>
+      'ncr-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32).toRadixString(16)}';
 
   @override
   void initState() {
@@ -291,6 +300,7 @@ class _QaScreenState extends ConsumerState<QaScreen>
       'location': _ncrLocationController.text.trim(),
       'targetDate':
           DateFormatters.toApiDate(DateTime.now().add(const Duration(days: 7))),
+      'requestKey': _ncrRequestKey,
       'photos': [for (final p in _ncrPhotos) if (p.url != null) p.url],
       if (_ncrPhotos.any((p) => p.pending != null))
         'pendingPhotos': [for (final p in _ncrPhotos) if (p.pending != null) p.pending],
@@ -302,6 +312,7 @@ class _QaScreenState extends ConsumerState<QaScreen>
       _ncrDescController.clear();
       _ncrLocationController.clear();
       _ncrPhotos.clear();
+      _ncrRequestKey = _newNcrKey();
       if (sheetContext.mounted) Navigator.pop(sheetContext);
       return;
     }

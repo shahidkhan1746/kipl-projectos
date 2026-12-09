@@ -28,4 +28,6 @@ export class Ncr extends BaseEntity {
   @Column({ type:'jsonb', default:[] }) photos: string[]
   /** The correction, photographed when the NCR is closed. */
   @Column({ name:'closure_photos', type:'jsonb', default:[] }) closurePhotos: string[]
+  /** One per form in the app, so a replayed or resent raise saves once. */
+  @Column({ name:'request_key', type:'varchar', length:64, nullable:true }) requestKey: string | null
 }

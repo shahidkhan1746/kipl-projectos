@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:clock/clock.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +24,13 @@ class _SeededQa extends QaNotifier {
   final List<String> verified = [];
   final List<(String, String)> closed = [];
   final List<(String, String, Map<String, dynamic>)> breaks = [];
+  final List<Map<String, dynamic>> raised = [];
+
+  @override
+  Future<bool> createNcr(Map<String, dynamic> payload) async {
+    raised.add(Map.of(payload));
+    return true;
+  }
 
   @override
   Future<void> init() async => state = _seed;
@@ -46,6 +56,46 @@ class _SeededQa extends QaNotifier {
     breaks.add((cubeId, age, payload));
     return null;
   }
+}
+
+/// No network: every request fails before it is delivered.
+class _Offline implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? body, Future<void>? cancel) async =>
+      throw DioException.connectionError(requestOptions: options, reason: 'offline');
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Queues instead of storing, and says what it queued.
+class _Queue extends SyncService {
+  _Queue() : super(Dio(), const FlutterSecureStorage(), 'u1');
+  final List<Map<String, dynamic>> queued = [];
+
+  @override
+  Future<bool> enqueue({
+    required String endpoint,
+    String method = 'POST',
+    required Map<String, dynamic> payload,
+    String? replaceKey,
+  }) async {
+    queued.add({'endpoint': endpoint, ...payload});
+    return true;
+  }
+}
+
+/// A notifier whose state starts with photos already attached.
+class _WithPhotos extends QaNotifier {
+  _WithPhotos(super.dio, super.projectId, super.userName, super.sync);
+
+  @override
+  Future<void> init() async => state = const QaState(
+        photoUrls: ['https://res.cloudinary.com/kipl/qa/raft-1.jpg'],
+        pendingPhotos: [
+          {'filename': 'qa_1.jpg', 'mime': 'image/jpeg', 'data': 'AAAA'},
+        ],
+      );
 }
 
 Map<String, dynamic> _cube(
@@ -335,5 +385,60 @@ void main() {
       expect(find.text('Missing along the east edge'), findsOneWidget);
       expect(find.textContaining('no NCR was raised'), findsOneWidget);
     });
+  });
+
+  testWidgets('cubes — two loads are not a set', (t) async {
+    await withClock(Clock.fixed(today), () async {
+      await open(t, tab: 'Cubes');
+      await t.tap(find.text('C-021 · M25'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const ValueKey('load0')), '585');
+      await t.enterText(find.byKey(const ValueKey('load1')), '600');
+      await t.pumpAndSettle();
+      await reveal(t, find.byKey(const ValueKey('saveBreak')));
+      await t.tap(find.byKey(const ValueKey('saveBreak')));
+      await t.pumpAndSettle();
+      await reveal(t, find.textContaining('Enter all three crushing loads'));
+      expect(notifier.breaks, isEmpty);
+    });
+  });
+
+  testWidgets('NCR — each raise carries its own request key', (t) async {
+    await withClock(Clock.fixed(today), () async {
+      await open(t, tab: 'NCRs');
+      Future<void> raiseOne(String what) async {
+        await t.tap(find.text('Raise NCR'));
+        await t.pumpAndSettle();
+        await t.enterText(find.byType(TextFormField).at(0), what);
+        await t.enterText(find.byType(TextFormField).at(1), 'Seen on the morning walk-round');
+        await reveal(t, find.widgetWithText(FilledButton, 'Raise NCR'));
+        await t.tap(find.widgetWithText(FilledButton, 'Raise NCR'));
+        await t.pumpAndSettle();
+      }
+
+      await raiseOne('Honeycombing at the launder');
+      await raiseOne('Cold joint in the sump wall');
+      expect(notifier.raised, hasLength(2));
+      final keys = notifier.raised.map((p) => p['requestKey'] as String).toList();
+      expect(keys.every((k) => RegExp(r'^ncr-[0-9]+-[0-9a-f]+$').hasMatch(k)), isTrue);
+      // A new NCR, a new key: the second must not be answered with the first.
+      expect(keys[0], isNot(keys[1]));
+    });
+  });
+
+  test('an inspection queued offline takes its photos with it, not into the next one', () async {
+    installPlatformMocks();
+    final dio = Dio()..httpClientAdapter = _Offline();
+    final queue = _Queue();
+    final qa = _WithPhotos(dio, 'p1', 'Bilal Ahmad', queue);
+    await Future<void>.delayed(Duration.zero);
+
+    final ok = await qa.submitInspection({'workItem': 'RCC raft', 'responses': <Map<String, dynamic>>[]});
+
+    expect(ok, isTrue);
+    expect(queue.queued.single['photos'], ['https://res.cloudinary.com/kipl/qa/raft-1.jpg']);
+    expect((queue.queued.single['pendingPhotos'] as List), hasLength(1));
+    expect(qa.state.photoUrls, isEmpty);
+    expect(qa.state.pendingPhotos, isEmpty);
   });
 }
