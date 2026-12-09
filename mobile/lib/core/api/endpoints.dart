@@ -33,6 +33,11 @@ class ApiEndpoints {
   static const String fuelPayments = '/fuel/payments';
   static const String fuelPaymentUpload = '/fuel/payments/upload';
 
+  // Quality: photos for inspections and NCRs (open to the QA engineer, which
+  // /diary/upload is not), and the concrete cube register.
+  static const String qaUpload = '/qa/upload';
+  static const String qaCubeTests = '/qa/cube-tests';
+
   // Projects
   static const String projects = '/projects';
 

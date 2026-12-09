@@ -269,6 +269,9 @@ void main() {
 
   testWidgets('qa — the NCR log', (t) async {
     await settle(t, qaApp(qa));
+    // Four tabs scroll; in the test font the third starts off-screen.
+    await t.ensureVisible(find.textContaining('NCRs'));
+    await t.pumpAndSettle();
     await t.tap(find.textContaining('NCRs'));
     await t.pumpAndSettle();
     await snap(t, 'qa_ncrs');

@@ -73,6 +73,12 @@ const STAGE_BADGE: Record<CubeStage, { bg: string; color: string; border: string
   FAILED:      { bg:'#fef2f2', color:'#b91c1c', border:'#fecaca', label:'❌ FAILED (28D)' },
 }
 
+/** The server's own reason for refusing, when it gave one. */
+function serverMessage(e: unknown): string | undefined {
+  const m = (e as { response?: { data?: { message?: unknown } } })?.response?.data?.message
+  return typeof m === 'string' ? m : Array.isArray(m) ? m.join(', ') : undefined
+}
+
 export default function QaPage() {
   const { activeProjectId, user } = useAuthStore()
   const qc = useQueryClient()
@@ -190,6 +196,16 @@ export default function QaPage() {
   const closeNcrM = useMutation({
     mutationFn: ({ id, action }: any) => qaApi.closeNcr(id, { correctiveAction: action }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['qa-ncr'] }),
+    onError: (e: unknown) => alert(serverMessage(e) ?? 'The NCR could not be closed.'),
+  })
+
+  // Major and critical NCRs must be verified, by someone other than whoever
+  // closes them, before the server will close them. The table offered only
+  // Close, so those NCRs could not be closed at all.
+  const verifyNcrM = useMutation({
+    mutationFn: (id: string) => qaApi.verifyNcr(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['qa-ncr'] }),
+    onError: (e: unknown) => alert(serverMessage(e) ?? 'The NCR could not be verified.'),
   })
 
   const { data: cubeTests, isLoading: cubeLoading, isError: cubeError, refetch: refetchCubes } = useQuery({
@@ -486,14 +502,28 @@ export default function QaPage() {
                         </td>
                         <td style={{ padding:'12px 16px', fontSize:12, color:C.text2 }}>{n.targetDate ? formatDate(n.targetDate) : '—'}</td>
                         <td style={{ padding:'12px 16px' }}>
-                          {n.status === 'open' && (
-                            <button onClick={() => {
-                              const action = prompt('Corrective action taken:')
-                              if (action) closeNcrM.mutate({ id: n.id, action })
-                            }} style={{ padding:'4px 8px', fontSize:10, fontWeight:600, color:'#047857', background:'#ecfdf5', border:'1.5px solid #a7f3d0', borderRadius:5, cursor:'pointer' }}>
-                              Close NCR
-                            </button>
-                          )}
+                          {(() => {
+                            const live = n.status === 'open' || n.status === 'under_review'
+                            const mustVerify = (n.severity === 'major' || n.severity === 'critical') && !n.verifiedBy
+                            const iVerified = !!n.verifiedBy && n.verifiedBy === user?.id
+                            if (!live) return null
+                            if (mustVerify) return (
+                              <button disabled={verifyNcrM.isPending} onClick={() => verifyNcrM.mutate(n.id)}
+                                title="A major or critical NCR is verified before anyone can close it"
+                                style={{ padding:'4px 8px', fontSize:10, fontWeight:600, color:'#1d4ed8', background:'#eff6ff', border:'1.5px solid #bfdbfe', borderRadius:5, cursor:'pointer' }}>
+                                Verify
+                              </button>
+                            )
+                            if (iVerified) return <span style={{ fontSize:11, color:C.text3 }}>You verified it; someone else closes it</span>
+                            return (
+                              <button onClick={() => {
+                                const action = prompt('Corrective action taken:')
+                                if (action) closeNcrM.mutate({ id: n.id, action })
+                              }} style={{ padding:'4px 8px', fontSize:10, fontWeight:600, color:'#047857', background:'#ecfdf5', border:'1.5px solid #a7f3d0', borderRadius:5, cursor:'pointer' }}>
+                                Close NCR
+                              </button>
+                            )
+                          })()}
                           {n.status === 'closed' && <span style={{ fontSize:11, color:C.green }}>✓ Closed</span>}
                         </td>
                       </tr>

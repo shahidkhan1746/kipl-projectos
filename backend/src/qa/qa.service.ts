@@ -1,8 +1,8 @@
-import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common'
+import { Injectable, NotFoundException, BadRequestException, ConflictException, Optional } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { OpsEvents } from '../ops-sync/ops-events'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { In, IsNull, Not, Repository } from 'typeorm'
 import { StorageService } from '../storage/storage.service'
 import { QaChecklist, ChecklistCategory } from './qa-checklist.entity'
 import { QaInspection, InspectionStatus } from './qa-inspection.entity'
@@ -12,6 +12,28 @@ import { ConcreteStrengthPredictorService, CONCRETE_GRADE_CONFIGS } from './serv
 import { ConcreteGrade } from './dto/concrete-prediction.dto'
 import { resolveListLimit } from '../common/list-limit'
 import { cubeStage, cubeAtRisk, type CubeStage } from './cube-status'
+
+/** A photo set on one NCR, at raising or at closing. */
+const MAX_NCR_PHOTOS = 10
+
+/** Web links only: an upload's URL, never a data: or javascript: string. */
+function photoList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((u): u is string => typeof u === 'string' && /^https?:\/\/\S+$/i.test(u.trim()) && u.length <= 2048)
+    .map(u => u.trim())
+    .slice(0, MAX_NCR_PHOTOS)
+}
+
+function textOrNull(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const t = value.trim()
+  return t ? t : null
+}
+
+function dateOrNull(value: unknown): string | null {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? value.trim() : null
+}
 
 // Pre-loaded checklists based on tender specifications
 const DEFAULT_CHECKLISTS = [
@@ -249,10 +271,45 @@ export class QaService {
     if (!data.projectId) throw new BadRequestException('projectId is required')
     if (!data.workItem?.trim()) throw new BadRequestException('workItem is required')
     if (!data.description?.trim()) throw new BadRequestException('description is required')
+    // The same form again: replayed from the app's offline queue, or resent
+    // after a reply lost on site. Answer with the NCR it already raised.
+    const requestKey = typeof data.requestKey === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(data.requestKey) ? data.requestKey : null
+    const replay = () => requestKey ? this.ncrRepo.findOne({ where: { projectId: data.projectId, requestKey } }) : Promise.resolve(null)
+    const already = await replay()
+    if (already) return already
     // Auto-generate NCR number
     const count = await this.ncrRepo.count({ where: { projectId: data.projectId } })
     const ncrNo = 'NCR-' + String(count + 1).padStart(4, '0')
-    const saved = await this.ncrRepo.save(this.ncrRepo.create({ ...data, ncrNo })) as any
+    // Only what the person raising it may say. The body used to be saved
+    // whole, so a client could raise an NCR already marked verified or closed
+    // and walk a major defect past the verify-before-close rule.
+    const severity = Object.values(NcrSeverity).includes(data.severity) ? data.severity : NcrSeverity.MINOR
+    const offline = this.storage ? await this.storage.ingestPendingPhotos(data.pendingPhotos, 'qa') : []
+    let saved: any
+    try {
+      saved = await this.ncrRepo.save(this.ncrRepo.create({
+      projectId: data.projectId,
+      requestKey,
+      ncrNo,
+      date: dateOrNull(data.date) ?? new Date().toISOString().split('T')[0],
+      workItem: String(data.workItem).trim(),
+      location: textOrNull(data.location),
+      description: String(data.description).trim(),
+      raisedBy: data.raisedBy,
+      severity,
+      rootCause: textOrNull(data.rootCause),
+      // A blank date from a form is "no target", not a date Postgres rejects.
+      targetDate: dateOrNull(data.targetDate),
+      inspectionId: textOrNull(data.inspectionId),
+      remarks: textOrNull(data.remarks),
+      photos: [...photoList(data.photos), ...offline].slice(0, MAX_NCR_PHOTOS),
+    } as Partial<Ncr>)) as any
+    } catch (error) {
+      // Two copies racing: the other one won, and it is the same NCR.
+      const won = await replay()
+      if (won) return won
+      throw error
+    }
     this.events?.emit(OpsEvents.NCR_OPENED, saved)
     return saved
   }
@@ -266,30 +323,72 @@ export class QaService {
   }
 
   async verifyNcr(id: string, verifiedBy: string): Promise<Ncr> {
-    const existing = await this.ncrRepo.findOne({ where: { id } })
-    if (!existing) throw new NotFoundException('NCR not found')
-    await this.ncrRepo.update(id, { verifiedBy, verifiedAt: new Date(), status: NcrStatus.UNDER_REVIEW })
-    return this.ncrRepo.findOne({ where: { id } }) as Promise<Ncr>
+    // One conditional write: only a live NCR that nobody has verified yet is
+    // changed. Read-then-write let two verifiers race, the second replacing
+    // the first, and let a verify land on an NCR closed in between.
+    const res = await this.ncrRepo.update(
+      { id, verifiedBy: IsNull(), status: In([NcrStatus.OPEN, NcrStatus.UNDER_REVIEW]) },
+      { verifiedBy, verifiedAt: new Date(), status: NcrStatus.UNDER_REVIEW },
+    )
+    const after = await this.ncrRepo.findOne({ where: { id } })
+    if (!after) throw new NotFoundException('NCR not found')
+    if (!res.affected && (after.status === NcrStatus.CLOSED || after.status === NcrStatus.REJECTED)) {
+      throw new BadRequestException('This NCR is already ' + after.status)
+    }
+    // Not affected and still live: someone verified it first, and stays the
+    // verifier.
+    return after
   }
 
-  async closeNcr(id: string, data: { correctiveAction: string; closedBy: string }): Promise<Ncr> {
+  async closeNcr(id: string, data: { correctiveAction: string; closedBy: string; rootCause?: string; closurePhotos?: unknown; pendingPhotos?: unknown }): Promise<Ncr> {
     if (!data.correctiveAction?.trim()) throw new BadRequestException('Corrective action is required')
     const existing = await this.ncrRepo.findOne({ where: { id } })
     if (!existing) throw new NotFoundException('NCR not found')
-    if ((existing.severity === NcrSeverity.MAJOR || existing.severity === NcrSeverity.CRITICAL) && !existing.verifiedBy) {
+    if (existing.status === NcrStatus.CLOSED) return this.closedAlready(existing, data.closedBy)
+    if (existing.status === NcrStatus.REJECTED) throw new BadRequestException('This NCR was rejected')
+    const mustVerify = existing.severity === NcrSeverity.MAJOR || existing.severity === NcrSeverity.CRITICAL
+    if (mustVerify && !existing.verifiedBy) {
       throw new BadRequestException('Major and critical NCRs must be verified before close')
     }
     if (existing.verifiedBy && existing.verifiedBy === data.closedBy) {
       throw new BadRequestException('The verifier cannot also close this NCR')
     }
-    await this.ncrRepo.update(id, {
-      ...data,
+    const offline = this.storage ? await this.storage.ingestPendingPhotos(data.pendingPhotos as any[], 'qa') : []
+    // Named fields only, as on create: the body was spread straight into the
+    // update, so a close could also rewrite the severity or the NCR number.
+    const update: Partial<Ncr> = {
+      correctiveAction: data.correctiveAction.trim(),
+      closedBy: data.closedBy,
+      closurePhotos: [...photoList(data.closurePhotos), ...offline].slice(0, MAX_NCR_PHOTOS),
       status: NcrStatus.CLOSED,
       closedDate: new Date().toISOString().split('T')[0],
-    })
+    }
+    const rootCause = textOrNull(data.rootCause)
+    if (rootCause) update.rootCause = rootCause
+    // Conditional, so two closes racing cannot both write: the second finds
+    // it closed. A major NCR stays closable only while it is verified.
+    const res = await this.ncrRepo.update(
+      { id, status: In([NcrStatus.OPEN, NcrStatus.UNDER_REVIEW]), ...(mustVerify ? { verifiedBy: Not(IsNull()) } : {}) },
+      update as any,
+    )
     const closed = await this.ncrRepo.findOne({ where: { id } }) as Ncr
+    if (!res.affected) {
+      if (closed?.status === NcrStatus.CLOSED) return this.closedAlready(closed, data.closedBy)
+      throw new ConflictException('This NCR changed while you were closing it. Open it again and retry.')
+    }
     this.events?.emit(OpsEvents.NCR_CLOSED, closed)
     return closed
+  }
+
+  /**
+   * A close for an NCR that is closed already. The same person's close sent
+   * again (the app's offline queue, a lost reply) is answered with it as it
+   * stands. Anyone else's would otherwise report success while their
+   * correction and photos went nowhere, so they are told.
+   */
+  private closedAlready(ncr: Ncr, closedBy: string): Ncr {
+    if (ncr.closedBy && ncr.closedBy === closedBy) return ncr
+    throw new ConflictException(`${ncr.ncrNo} was already closed${ncr.closedDate ? ' on ' + ncr.closedDate : ''} by someone else, so this correction was not recorded.`)
   }
 
   // ── Dashboard ────────────────────────────────────────────
@@ -382,6 +481,18 @@ export class QaService {
     if (!dto.pourLocation) throw new BadRequestException('Pour location is required')
     if (!dto.grade) throw new BadRequestException('Concrete grade is required')
     if (!dto.castDate) throw new BadRequestException('Cast date is required')
+
+    // The same cast sent again (the app's offline queue replaying a POST whose
+    // reply was lost) is answered with the set already recorded. Matched on
+    // everything that identifies a pour, so two genuine sets are never merged.
+    const same = await this.cubeRepo.findOne({ where: {
+      projectId: dto.projectId,
+      sampleCode: dto.sampleCode,
+      castDate: dto.castDate,
+      pourLocation: dto.pourLocation,
+      grade: dto.grade,
+    } })
+    if (same) return same
 
     const config = CONCRETE_GRADE_CONFIGS[dto.grade as ConcreteGrade]
     const fckRequiredMpa = config?.fck ?? 25.0

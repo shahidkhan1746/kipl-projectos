@@ -3,9 +3,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/api/api_client.dart';
+import '../../core/api/endpoints.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/sync/sync_service.dart';
 import '../../core/utils/json_parsers.dart';
+import 'cube_contract.dart';
 
 class QaChecklistQuestion {
   final String id;
@@ -56,6 +58,35 @@ class QaChecklistModel {
   }
 }
 
+/// One answered checklist question on an inspection.
+class QaResponse {
+  final String itemId;
+  final String question;
+  final String result; // 'pass' | 'fail' | 'na'
+  final String? remarks;
+  final List<String> photos;
+
+  const QaResponse({
+    required this.itemId,
+    required this.question,
+    required this.result,
+    this.remarks,
+    this.photos = const [],
+  });
+
+  factory QaResponse.fromJson(Map<String, dynamic> json) => QaResponse(
+        itemId: json['itemId'] as String? ?? '',
+        question: json['question'] as String? ?? '',
+        result: (json['result'] as String? ?? 'na').toLowerCase(),
+        remarks: jsonStringOrNull(json['remarks']),
+        photos: _urls(json['photos']),
+      );
+}
+
+/// Photo links from a jsonb column: strings only.
+List<String> _urls(Object? raw) =>
+    raw is List ? raw.whereType<String>().where((u) => u.isNotEmpty).toList() : const [];
+
 class QaInspectionItem {
   final String id;
   final String date;
@@ -69,6 +100,14 @@ class QaInspectionItem {
   final int naCount;
   final bool ncrRaised;
   final String? remarks;
+  final String? contractorRep;
+  final String? engineerRep;
+
+  /// Every answered question, in checklist order.
+  final List<QaResponse> responses;
+
+  /// Photos of the work inspected.
+  final List<String> photos;
 
   const QaInspectionItem({
     required this.id,
@@ -83,6 +122,10 @@ class QaInspectionItem {
     this.naCount = 0,
     this.ncrRaised = false,
     this.remarks,
+    this.contractorRep,
+    this.engineerRep,
+    this.responses = const [],
+    this.photos = const [],
   });
 
   factory QaInspectionItem.fromJson(Map<String, dynamic> json) =>
@@ -100,7 +143,16 @@ class QaInspectionItem {
         naCount: jsonInt(json['naCount']) ?? 0,
         ncrRaised: json['ncrRaised'] as bool? ?? false,
         remarks: json['remarks'] as String?,
+        contractorRep: jsonStringOrNull(json['contractorRep']),
+        engineerRep: jsonStringOrNull(json['engineerRep']),
+        responses: jsonList(json['responses'])
+            .whereType<Map>()
+            .map((r) => QaResponse.fromJson(Map<String, dynamic>.from(r)))
+            .toList(),
+        photos: _urls(json['photos']),
       );
+
+  bool get isDraft => overallResult == 'draft';
 }
 
 class NcrItem {
@@ -109,11 +161,24 @@ class NcrItem {
   final String title;
   final String description;
   final String severity; // 'critical', 'major', 'minor'
-  final String status; // 'open', 'closed', 'under_review'
+  final String status; // 'open', 'under_review', 'closed', 'rejected'
+  final String? date;
+  final String? raisedBy;
   final String? location;
+  final String? rootCause;
   final String? targetDate;
   final String? closedDate;
   final String? correctiveAction;
+
+  /// The user id of whoever verified it; null until verified.
+  final String? verifiedBy;
+  final DateTime? verifiedAt;
+
+  /// The defect, photographed when raised.
+  final List<String> photos;
+
+  /// The correction, photographed when closed.
+  final List<String> closurePhotos;
 
   const NcrItem({
     required this.id,
@@ -122,10 +187,17 @@ class NcrItem {
     required this.description,
     required this.severity,
     required this.status,
+    this.date,
+    this.raisedBy,
     this.location,
+    this.rootCause,
     this.targetDate,
     this.closedDate,
     this.correctiveAction,
+    this.verifiedBy,
+    this.verifiedAt,
+    this.photos = const [],
+    this.closurePhotos = const [],
   });
 
   factory NcrItem.fromJson(Map<String, dynamic> json) => NcrItem(
@@ -135,14 +207,33 @@ class NcrItem {
         description: json['description'] as String? ?? '',
         severity: (json['severity'] as String? ?? 'minor').toLowerCase(),
         status: (json['status'] as String? ?? 'open').toLowerCase(),
-        location: json['location'] as String?,
-        targetDate: json['targetDate'] as String?,
-        closedDate: json['closedDate'] as String?,
-        correctiveAction: json['correctiveAction'] as String?,
+        date: jsonStringOrNull(json['date']),
+        raisedBy: jsonStringOrNull(json['raisedBy']),
+        location: jsonStringOrNull(json['location']),
+        rootCause: jsonStringOrNull(json['rootCause']),
+        targetDate: jsonStringOrNull(json['targetDate']),
+        closedDate: jsonStringOrNull(json['closedDate']),
+        correctiveAction: jsonStringOrNull(json['correctiveAction']),
+        verifiedBy: jsonStringOrNull(json['verifiedBy']),
+        verifiedAt: jsonDate(json['verifiedAt']),
+        photos: _urls(json['photos']),
+        closurePhotos: _urls(json['closurePhotos']),
       );
 
-  bool get isOpen => status == 'open';
+  /// Still to be put right: open, or verified and awaiting its close. A
+  /// verified NCR used to read as closed here, green edge and all, because
+  /// only 'open' counted.
+  bool get isOpen => status == 'open' || status == 'under_review';
+
+  bool get isVerified => verifiedBy != null && verifiedBy!.isNotEmpty;
+
+  /// Major and critical NCRs are verified before the server will close them.
+  bool get needsVerification => isOpen && !isVerified && (severity == 'major' || severity == 'critical');
 }
+
+/// A photo attached on the phone: uploaded, or kept on the device to go up
+/// with the record once there is signal.
+typedef QaPhoto = ({String? url, Map<String, String>? pending});
 
 class QaState {
   final bool isLoading;
@@ -152,6 +243,11 @@ class QaState {
   final List<NcrItem> ncrs;
   final List<String> photoUrls;
   final List<Map<String, String>> pendingPhotos;
+  final List<CubeTest> cubes;
+  final CubeStats cubeStats;
+
+  /// The cube register failed to load; the rest of QA may still have.
+  final String? cubesError;
   final String? message;
   final String? error;
 
@@ -163,6 +259,9 @@ class QaState {
     this.ncrs = const [],
     this.photoUrls = const [],
     this.pendingPhotos = const [],
+    this.cubes = const [],
+    this.cubeStats = const CubeStats(),
+    this.cubesError,
     this.message,
     this.error,
   });
@@ -175,6 +274,9 @@ class QaState {
     List<NcrItem>? ncrs,
     List<String>? photoUrls,
     List<Map<String, String>>? pendingPhotos,
+    List<CubeTest>? cubes,
+    CubeStats? cubeStats,
+    String? Function()? cubesError,
     String? message,
     String? error,
   }) =>
@@ -186,6 +288,9 @@ class QaState {
         ncrs: ncrs ?? this.ncrs,
         photoUrls: photoUrls ?? this.photoUrls,
         pendingPhotos: pendingPhotos ?? this.pendingPhotos,
+        cubes: cubes ?? this.cubes,
+        cubeStats: cubeStats ?? this.cubeStats,
+        cubesError: cubesError == null ? this.cubesError : cubesError(),
         message: message,
         error: error,
       );
@@ -210,56 +315,65 @@ class QaNotifier extends StateNotifier<QaState> {
     init();
   }
 
+  /// Takes or picks a photo and uploads it to the QA store. Offline, it is
+  /// kept on the device (base64) to go up with the record, while [offlineRoom]
+  /// allows. Null when the user cancelled; throws a message when it failed.
+  Future<QaPhoto?> takePhoto(ImageSource source, {int offlineRoom = 6}) async {
+    final XFile? file;
+    try {
+      file = await _picker.pickImage(source: source, imageQuality: 80, maxWidth: 1920);
+    } catch (_) {
+      throw 'The camera or gallery could not be opened.';
+    }
+    if (file == null) return null;
+    final filename = 'qa_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    try {
+      final formData = FormData.fromMap({
+        'file': await MultipartFile.fromFile(file.path, filename: filename),
+      });
+      // The QA store, not the diary's: /diary/upload leaves out the QA
+      // engineer, so their photos were refused.
+      final res = await _dio.post(ApiEndpoints.qaUpload, data: formData);
+      final url = res.data is Map ? res.data['url'] as String? : null;
+      if (url == null || url.isEmpty) throw 'The photo uploaded but returned no link.';
+      return (url: url, pending: null);
+    } on DioException catch (error) {
+      if (shouldQueueOffline(error) && offlineRoom > 0) {
+        final bytes = await file.readAsBytes();
+        return (url: null, pending: {'filename': filename, 'mime': 'image/jpeg', 'data': base64Encode(bytes)});
+      }
+      throw dioErrorMessage(error, 'The photo could not be uploaded.');
+    }
+  }
+
+  /// A photo for the inspection being filled in on the New check tab.
   Future<void> capturePhoto(ImageSource source) async {
     try {
-      final XFile? file = await _picker.pickImage(
-        source: source,
-        imageQuality: 80,
-        maxWidth: 1920,
-      );
-      if (file == null) return;
-      try {
-        final formData = FormData.fromMap({
-          'file': await MultipartFile.fromFile(
-            file.path,
-            filename: 'qa_${DateTime.now().millisecondsSinceEpoch}.jpg',
-          ),
-        });
-        final uploadRes = await _dio.post('/diary/upload', data: formData);
-        final url = uploadRes.data['url'] as String?;
-        if (url == null) {
-          state =
-              state.copyWith(error: 'The photo uploaded but returned no link.');
-          return;
-        }
+      final photo = await takePhoto(source, offlineRoom: 6 - state.pendingPhotos.length);
+      if (photo == null) return;
+      if (photo.url != null) {
         state = state.copyWith(
-          photoUrls: [...state.photoUrls, url],
-          error: null,
+          photoUrls: [...state.photoUrls, photo.url!],
           message: 'Photo attached to this inspection.',
         );
-      } on DioException catch (error) {
-        if (shouldQueueOffline(error) && state.pendingPhotos.length < 6) {
-          final bytes = await file.readAsBytes();
-          state = state.copyWith(
-            pendingPhotos: [
-              ...state.pendingPhotos,
-              {
-                'filename': 'qa_${DateTime.now().millisecondsSinceEpoch}.jpg',
-                'mime': 'image/jpeg',
-                'data': base64Encode(bytes),
-              },
-            ],
-            error: null,
-            message:
-                'Photo saved on this device. It will upload with the inspection.',
-          );
-          return;
-        }
+      } else {
         state = state.copyWith(
-            error: dioErrorMessage(error, 'The photo could not be uploaded.'));
+          pendingPhotos: [...state.pendingPhotos, photo.pending!],
+          message: 'Photo saved on this device. It will upload with the inspection.',
+        );
       }
-    } catch (_) {
-      state = state.copyWith(error: 'The photo could not be uploaded.');
+    } catch (e) {
+      state = state.copyWith(error: e is String ? e : 'The photo could not be uploaded.');
+    }
+  }
+
+  /// Drops a photo from the inspection being filled in.
+  void removeInspectionPhoto(int index) {
+    final urls = state.photoUrls.length;
+    if (index < urls) {
+      state = state.copyWith(photoUrls: [...state.photoUrls]..removeAt(index));
+    } else if (index - urls < state.pendingPhotos.length) {
+      state = state.copyWith(pendingPhotos: [...state.pendingPhotos]..removeAt(index - urls));
     }
   }
 
@@ -277,6 +391,9 @@ class QaNotifier extends StateNotifier<QaState> {
         fetchInspections(),
         fetchChecklists(),
         fetchNcrs(),
+        // Its own error: a cube register that fails to load should not
+        // hide the inspections and NCRs that did.
+        fetchCubeTests(),
       ]);
       state = state.copyWith(isLoading: false);
     } catch (e) {
@@ -310,6 +427,86 @@ class QaNotifier extends StateNotifier<QaState> {
     final List raw = res.data is List ? res.data : [];
     final list = raw.map((i) => NcrItem.fromJson(i)).toList();
     state = state.copyWith(ncrs: list);
+  }
+
+  Future<void> fetchCubeTests() async {
+    try {
+      final res = await _dio.get(ApiEndpoints.qaCubeTests, queryParameters: {'projectId': _projectId});
+      final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : const <String, dynamic>{};
+      final items = jsonList(data['items'])
+          .whereType<Map>()
+          .map((c) => CubeTest.fromJson(Map<String, dynamic>.from(c)))
+          .toList();
+      final stats = data['stats'] is Map ? CubeStats.fromJson(Map<String, dynamic>.from(data['stats'] as Map)) : const CubeStats();
+      state = state.copyWith(cubes: items, cubeStats: stats, cubesError: () => null);
+    } on DioException catch (error) {
+      state = state.copyWith(cubesError: () => dioErrorMessage(error, 'The cube register could not be loaded.'));
+    }
+  }
+
+  /// Sends a write, or queues it on the phone when there is no signal.
+  /// Returns null on success, else the reason it failed.
+  Future<String?> _write(String method, String endpoint, Map<String, dynamic> payload,
+      {required String fallback, String? offlineMessage}) async {
+    state = state.copyWith(isSubmitting: true, error: null, message: null);
+    try {
+      await _dio.request(endpoint, data: payload, options: Options(method: method));
+      state = state.copyWith(isSubmitting: false);
+      return null;
+    } on DioException catch (error) {
+      if (offlineMessage != null && shouldQueueOffline(error)) {
+        final queued = await _syncService.enqueue(endpoint: endpoint, method: method, payload: payload);
+        state = state.copyWith(
+          isSubmitting: false,
+          message: queued ? offlineMessage : null,
+          error: queued ? null : 'Could not save offline. Reconnect and try again.',
+        );
+        return queued ? null : 'Could not save offline. Reconnect and try again.';
+      }
+      final why = dioErrorMessage(error, fallback);
+      state = state.copyWith(isSubmitting: false, error: why);
+      return why;
+    } catch (_) {
+      state = state.copyWith(isSubmitting: false, error: fallback);
+      return fallback;
+    }
+  }
+
+  /// Records a cast set of cubes. Null on success, else why not.
+  Future<String?> castCubes(Map<String, dynamic> payload) async {
+    if (_projectId == null || _projectId.isEmpty) return 'Your project assignment is missing.';
+    final why = await _write('POST', ApiEndpoints.qaCubeTests, {...payload, 'projectId': _projectId},
+        fallback: 'The cubes could not be recorded.',
+        offlineMessage: 'Saved offline. The cube set will sync once connected.');
+    if (why == null) {
+      state = state.copyWith(message: state.message ?? 'Cube set ${payload['sampleCode']} recorded.');
+      await fetchCubeTests();
+    }
+    return why;
+  }
+
+  /// Records the 7-day or 28-day crushing loads. Null on success, else why not.
+  Future<String?> recordCubeBreak(String cubeId, String age, Map<String, dynamic> payload) async {
+    final why = await _write('POST', '${ApiEndpoints.qaCubeTests}/$cubeId/break-$age', payload,
+        fallback: 'The break could not be recorded.',
+        offlineMessage: 'Saved offline. The break will sync once connected.');
+    if (why == null) {
+      state = state.copyWith(message: state.message ?? (age == '7d' ? '7-day break recorded.' : '28-day break recorded.'));
+      await fetchCubeTests();
+    }
+    return why;
+  }
+
+  /// Verifies an NCR: the step a major or critical one needs before its
+  /// close. Online only: whoever verifies has to see the result. Null on
+  /// success, else why not.
+  Future<String?> verifyNcr(String ncrId) async {
+    final why = await _write('PATCH', '/qa/ncrs/$ncrId/verify', const {}, fallback: 'The NCR could not be verified.');
+    if (why == null) {
+      await fetchNcrs();
+      state = state.copyWith(message: 'NCR verified. Someone other than you records the correction.');
+    }
+    return why;
   }
 
   Future<bool> submitInspection(Map<String, dynamic> payload) async {
@@ -354,8 +551,11 @@ class QaNotifier extends StateNotifier<QaState> {
                   'Could not save offline — you may have been signed out. Reconnect and try again.');
           return false;
         }
+        // The queued request keeps its photos; the next inspection must not.
         state = state.copyWith(
           isSubmitting: false,
+          photoUrls: const [],
+          pendingPhotos: const [],
           message: 'Saved offline. Will sync automatically once connected.',
         );
         return true;
@@ -423,48 +623,26 @@ class QaNotifier extends StateNotifier<QaState> {
     }
   }
 
-  Future<bool> closeNcr(String ncrId, String correctiveAction) async {
+  /// Closes an NCR with what was done and photos of the correction.
+  Future<bool> closeNcr(String ncrId, String correctiveAction,
+      {String? rootCause, List<QaPhoto> photos = const []}) async {
     if (correctiveAction.trim().isEmpty) {
-      state = state.copyWith(
-          error: 'Corrective action is required to close an NCR.');
+      state = state.copyWith(error: 'Corrective action is required to close an NCR.');
       return false;
     }
-    state = state.copyWith(isSubmitting: true, error: null, message: null);
-    try {
-      await _dio.patch('/qa/ncrs/$ncrId/close', data: {
-        'correctiveAction': correctiveAction.trim(),
-      });
+    final payload = <String, dynamic>{
+      'correctiveAction': correctiveAction.trim(),
+      if (rootCause != null && rootCause.trim().isNotEmpty) 'rootCause': rootCause.trim(),
+      'closurePhotos': [for (final p in photos) if (p.url != null) p.url],
+      if (photos.any((p) => p.pending != null)) 'pendingPhotos': [for (final p in photos) if (p.pending != null) p.pending],
+    };
+    final why = await _write('PATCH', '/qa/ncrs/$ncrId/close', payload,
+        fallback: 'Failed to close the NCR.', offlineMessage: 'Saved offline. NCR close will sync once connected.');
+    if (why != null) return false;
+    if (state.message == null) {
       await fetchNcrs();
-      state = state.copyWith(
-        isSubmitting: false,
-        message: 'NCR closed with corrective action recorded.',
-      );
-      return true;
-    } on DioException catch (error) {
-      if (shouldQueueOffline(error)) {
-        final queued = await _syncService.enqueue(
-          endpoint: '/qa/ncrs/$ncrId/close',
-          method: 'PATCH',
-          payload: {'correctiveAction': correctiveAction.trim()},
-        );
-        state = state.copyWith(
-          isSubmitting: false,
-          message: queued
-              ? '✓ Saved offline. NCR close will sync once connected.'
-              : null,
-          error: queued ? null : 'Could not queue NCR close offline.',
-        );
-        return queued;
-      }
-      state = state.copyWith(
-        isSubmitting: false,
-        error: dioErrorMessage(error, 'Failed to close the NCR.'),
-      );
-      return false;
-    } catch (e) {
-      state =
-          state.copyWith(isSubmitting: false, error: 'Failed to close NCR: $e');
-      return false;
+      state = state.copyWith(message: 'NCR closed with corrective action recorded.');
     }
+    return true;
   }
 }

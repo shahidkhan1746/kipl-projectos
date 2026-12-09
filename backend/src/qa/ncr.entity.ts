@@ -24,4 +24,10 @@ export class Ncr extends BaseEntity {
   @Column({ name:'verified_at', nullable:true }) verifiedAt: Date
   @Column({ name:'inspection_id', nullable:true }) inspectionId: string
   @Column({ type:'text', nullable:true }) remarks: string
+  /** The defect, photographed when the NCR is raised. */
+  @Column({ type:'jsonb', default:[] }) photos: string[]
+  /** The correction, photographed when the NCR is closed. */
+  @Column({ name:'closure_photos', type:'jsonb', default:[] }) closurePhotos: string[]
+  /** One per form in the app, so a replayed or resent raise saves once. */
+  @Column({ name:'request_key', type:'varchar', length:64, nullable:true }) requestKey: string | null
 }

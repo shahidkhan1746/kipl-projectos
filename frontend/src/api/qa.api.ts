@@ -11,6 +11,7 @@ export const qaApi = {
   ncrs:            (p?: any) => api.get('/api/v1/qa/ncrs', { params: p }),
   createNcr:       (d: any) => api.post('/api/v1/qa/ncrs', d),
   closeNcr:        (id: string, d: any) => api.patch('/api/v1/qa/ncrs/' + id + '/close', d),
+  verifyNcr:       (id: string) => api.patch('/api/v1/qa/ncrs/' + id + '/verify', {}),
   cubeTests:       (projectId?: string) => api.get('/api/v1/qa/cube-tests', { params: { projectId } }),
   createCubeTest:  (d: any) => api.post('/api/v1/qa/cube-tests', d),
   record7DayBreak: (id: string, d: any) => api.post('/api/v1/qa/cube-tests/' + id + '/break-7d', d),
