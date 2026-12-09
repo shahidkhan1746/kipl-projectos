@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, Request, HttpCode, HttpStatus } from '@nestjs/common'
+import { Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, Request, HttpCode, HttpStatus, UseInterceptors, UploadedFile, BadRequestException, ServiceUnavailableException } from '@nestjs/common'
+import { FileInterceptor } from '@nestjs/platform-express'
 import { QaService } from './qa.service'
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard'
 import { RolesGuard } from '../auth/guards/roles.guard'
@@ -7,6 +8,11 @@ import { UserRole } from '../users/user.entity'
 
 import { ConcreteStrengthPredictorService } from './services/concrete-strength-predictor.service'
 import { ConcretePredictionRequestDto } from './dto/concrete-prediction.dto'
+import { StorageService } from '../storage/storage.service'
+
+/** A site photo: a phone camera at full size is 5–12 MB. */
+const PHOTO_MAX_BYTES = 15 * 1024 * 1024
+const PHOTO_TYPES = /^image\/(jpeg|png|webp)$/i
 
 const QA_ROLES = [
   UserRole.SUPER_ADMIN,
@@ -22,7 +28,32 @@ export class QaController {
   constructor(
     private readonly svc: QaService,
     private readonly concretePredictor: ConcreteStrengthPredictorService,
+    private readonly storage: StorageService,
   ) {}
+
+  /**
+   * Photos for inspections and NCRs. They went through /diary/upload, whose
+   * roles leave out the QA engineer, so the one person whose job is quality
+   * could not attach a photo to a quality record.
+   */
+  @Post('upload')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 1 },
+    fileFilter: (_req, file, done) => done(PHOTO_TYPES.test(file.mimetype) ? null : new BadRequestException('A QA photo must be a JPEG, PNG or WebP image'), PHOTO_TYPES.test(file.mimetype)),
+  }))
+  async uploadPhoto(@UploadedFile() file: any) {
+    if (!file) throw new BadRequestException('Choose a photo to upload')
+    const stored = await this.storage.upload(file, 'qa')
+    // Evidence on a quality record has to outlive the next deploy, and the
+    // server's own disk does not.
+    if (!/^https?:\/\//i.test(stored.url) || (process.env.NODE_ENV === 'production' && stored.url.includes('/api/v1/files?'))) {
+      throw new ServiceUnavailableException('Photo storage is not set up (Cloudinary or S3 under Settings, Storage), so the photo would be lost on the next deploy.')
+    }
+    return stored
+  }
 
   @Get('dashboard')
   dashboard(@Query('projectId') pid: string) { return this.svc.dashboard(pid) }

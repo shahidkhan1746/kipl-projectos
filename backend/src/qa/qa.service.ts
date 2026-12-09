@@ -13,6 +13,28 @@ import { ConcreteGrade } from './dto/concrete-prediction.dto'
 import { resolveListLimit } from '../common/list-limit'
 import { cubeStage, cubeAtRisk, type CubeStage } from './cube-status'
 
+/** A photo set on one NCR, at raising or at closing. */
+const MAX_NCR_PHOTOS = 10
+
+/** Web links only: an upload's URL, never a data: or javascript: string. */
+function photoList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((u): u is string => typeof u === 'string' && /^https?:\/\/\S+$/i.test(u.trim()) && u.length <= 2048)
+    .map(u => u.trim())
+    .slice(0, MAX_NCR_PHOTOS)
+}
+
+function textOrNull(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const t = value.trim()
+  return t ? t : null
+}
+
+function dateOrNull(value: unknown): string | null {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? value.trim() : null
+}
+
 // Pre-loaded checklists based on tender specifications
 const DEFAULT_CHECKLISTS = [
   {
@@ -252,7 +274,27 @@ export class QaService {
     // Auto-generate NCR number
     const count = await this.ncrRepo.count({ where: { projectId: data.projectId } })
     const ncrNo = 'NCR-' + String(count + 1).padStart(4, '0')
-    const saved = await this.ncrRepo.save(this.ncrRepo.create({ ...data, ncrNo })) as any
+    // Only what the person raising it may say. The body used to be saved
+    // whole, so a client could raise an NCR already marked verified or closed
+    // and walk a major defect past the verify-before-close rule.
+    const severity = Object.values(NcrSeverity).includes(data.severity) ? data.severity : NcrSeverity.MINOR
+    const offline = this.storage ? await this.storage.ingestPendingPhotos(data.pendingPhotos, 'qa') : []
+    const saved = await this.ncrRepo.save(this.ncrRepo.create({
+      projectId: data.projectId,
+      ncrNo,
+      date: dateOrNull(data.date) ?? new Date().toISOString().split('T')[0],
+      workItem: String(data.workItem).trim(),
+      location: textOrNull(data.location),
+      description: String(data.description).trim(),
+      raisedBy: data.raisedBy,
+      severity,
+      rootCause: textOrNull(data.rootCause),
+      // A blank date from a form is "no target", not a date Postgres rejects.
+      targetDate: dateOrNull(data.targetDate),
+      inspectionId: textOrNull(data.inspectionId),
+      remarks: textOrNull(data.remarks),
+      photos: [...photoList(data.photos), ...offline].slice(0, MAX_NCR_PHOTOS),
+    } as Partial<Ncr>)) as any
     this.events?.emit(OpsEvents.NCR_OPENED, saved)
     return saved
   }
@@ -268,25 +310,43 @@ export class QaService {
   async verifyNcr(id: string, verifiedBy: string): Promise<Ncr> {
     const existing = await this.ncrRepo.findOne({ where: { id } })
     if (!existing) throw new NotFoundException('NCR not found')
+    // Verifying a closed NCR used to set it back to under review.
+    if (existing.status === NcrStatus.CLOSED || existing.status === NcrStatus.REJECTED) {
+      throw new BadRequestException('This NCR is already ' + existing.status)
+    }
+    // Already verified: answer with it as it stands. A second verifier would
+    // otherwise replace the first, and the first could then close it.
+    if (existing.verifiedBy) return existing
     await this.ncrRepo.update(id, { verifiedBy, verifiedAt: new Date(), status: NcrStatus.UNDER_REVIEW })
     return this.ncrRepo.findOne({ where: { id } }) as Promise<Ncr>
   }
 
-  async closeNcr(id: string, data: { correctiveAction: string; closedBy: string }): Promise<Ncr> {
+  async closeNcr(id: string, data: { correctiveAction: string; closedBy: string; rootCause?: string; closurePhotos?: unknown; pendingPhotos?: unknown }): Promise<Ncr> {
     if (!data.correctiveAction?.trim()) throw new BadRequestException('Corrective action is required')
     const existing = await this.ncrRepo.findOne({ where: { id } })
     if (!existing) throw new NotFoundException('NCR not found')
+    // A close replayed from the app's offline queue finds it closed already.
+    if (existing.status === NcrStatus.CLOSED) return existing
+    if (existing.status === NcrStatus.REJECTED) throw new BadRequestException('This NCR was rejected')
     if ((existing.severity === NcrSeverity.MAJOR || existing.severity === NcrSeverity.CRITICAL) && !existing.verifiedBy) {
       throw new BadRequestException('Major and critical NCRs must be verified before close')
     }
     if (existing.verifiedBy && existing.verifiedBy === data.closedBy) {
       throw new BadRequestException('The verifier cannot also close this NCR')
     }
-    await this.ncrRepo.update(id, {
-      ...data,
+    const offline = this.storage ? await this.storage.ingestPendingPhotos(data.pendingPhotos as any[], 'qa') : []
+    // Named fields only, as on create: the body was spread straight into the
+    // update, so a close could also rewrite the severity or the NCR number.
+    const update: Partial<Ncr> = {
+      correctiveAction: data.correctiveAction.trim(),
+      closedBy: data.closedBy,
+      closurePhotos: [...photoList(data.closurePhotos), ...offline].slice(0, MAX_NCR_PHOTOS),
       status: NcrStatus.CLOSED,
       closedDate: new Date().toISOString().split('T')[0],
-    })
+    }
+    const rootCause = textOrNull(data.rootCause)
+    if (rootCause) update.rootCause = rootCause
+    await this.ncrRepo.update(id, update as any)
     const closed = await this.ncrRepo.findOne({ where: { id } }) as Ncr
     this.events?.emit(OpsEvents.NCR_CLOSED, closed)
     return closed
