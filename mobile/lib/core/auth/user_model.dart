@@ -41,6 +41,9 @@ class UserModel {
 
   bool get isAdmin => role == 'admin' || role == 'super_admin';
   bool get isProjectManager => role == 'project_manager' || isAdmin;
+
+  /// Records payments to the filling station: the server's PAY roles.
+  bool get canPayPump => isProjectManager || role == 'accounts' || role == 'accountant';
   bool get isEngineer =>
       role == 'site_engineer' || role == 'engineer' || isProjectManager;
   bool get isSupervisor =>

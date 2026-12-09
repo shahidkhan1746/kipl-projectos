@@ -295,3 +295,7 @@
   .dz-tilt{transform:none!important}
   .dz button:hover:not(:disabled),.dz-stat:hover,.dz-pstat:hover{transform:none}
 }
+
+/* A payment's receipt, under its reference in the pump ledger. */
+.dz .dz-receipt-link, .dz-receipt-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px; font-weight: 600; }
+.dz-pump-ledger td .dz-receipt-link { display: flex; }
