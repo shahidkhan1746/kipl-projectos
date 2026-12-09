@@ -26,6 +26,138 @@ const cubeCuringMethods = ['Water Curing', 'Site Curing', 'Steam Curing', 'Membr
 
 enum CubeStage { cast, sevenDue, sevenTested, twentyEightDue, passed, failed }
 
+/// IS 456's verdict on one 28-day result (backend/src/qa/cube-acceptance.ts).
+///
+/// A set is not judged on its own mean against fck, which IS 456 never asks.
+/// Its result counts toward a group of four per grade, whose mean has to reach
+/// fck + 0.825σ or fck + 3, and must itself clear fck − 3 (cl. 16.1, Table 11
+/// as amended). A cube more than 15% off the set's mean makes it invalid.
+enum AcceptanceStatus { complies, groupFails, belowIndividual, pending, invalid, incomplete }
+
+AcceptanceStatus? acceptanceStatusFrom(Object? raw) => switch (raw) {
+      'complies' => AcceptanceStatus.complies,
+      'group_fails' => AcceptanceStatus.groupFails,
+      'below_individual' => AcceptanceStatus.belowIndividual,
+      'pending' => AcceptanceStatus.pending,
+      'invalid' => AcceptanceStatus.invalid,
+      'incomplete' => AcceptanceStatus.incomplete,
+      _ => null,
+    };
+
+class SampleAcceptance {
+  const SampleAcceptance({required this.status, this.result, this.group, this.groupFilled, this.groupMean});
+
+  final AcceptanceStatus status;
+
+  /// The test result: the mean of the three cubes, MPa.
+  final double? result;
+
+  /// Its group of four within the grade, from 1.
+  final int? group;
+
+  /// Results in that group so far.
+  final int? groupFilled;
+  final double? groupMean;
+
+  /// Null for a status this app does not know: shown as no verdict at all
+  /// rather than guessed at.
+  static SampleAcceptance? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final status = acceptanceStatusFrom(raw['status']);
+    if (status == null) return null;
+    return SampleAcceptance(
+      status: status,
+      result: jsonDouble(raw['result']),
+      group: jsonInt(raw['group']),
+      groupFilled: jsonInt(raw['groupFilled']),
+      groupMean: jsonDouble(raw['groupMean']),
+    );
+  }
+
+  bool get failing => status == AcceptanceStatus.groupFails || status == AcceptanceStatus.belowIndividual;
+}
+
+class GroupAcceptance {
+  const GroupAcceptance({required this.number, required this.sampleIds, required this.mean, required this.complete, this.complies});
+
+  final int number;
+  final List<String> sampleIds;
+  final double mean;
+  final bool complete;
+
+  /// Null until the group holds four results.
+  final bool? complies;
+
+  factory GroupAcceptance.fromJson(Map<String, dynamic> j) => GroupAcceptance(
+        number: jsonInt(j['number']) ?? 0,
+        sampleIds: jsonList(j['sampleIds']).whereType<String>().toList(),
+        mean: jsonDouble(j['mean']) ?? 0,
+        complete: j['complete'] == true,
+        complies: j['complies'] is bool ? j['complies'] as bool : null,
+      );
+}
+
+class GradeAcceptance {
+  const GradeAcceptance({
+    required this.grade,
+    required this.fck,
+    required this.sigma,
+    required this.sigmaEstablished,
+    required this.results,
+    required this.groupMinMean,
+    required this.individualMin,
+    required this.groups,
+    this.belowIndividual = 0,
+    this.invalid = 0,
+    this.incomplete = 0,
+    required this.verdict,
+  });
+
+  final String grade;
+  final double fck;
+  final double sigma;
+
+  /// From this grade's own thirty or more results, rather than Table 8.
+  final bool sigmaEstablished;
+  final int results;
+  final double groupMinMean;
+  final double individualMin;
+  final List<GroupAcceptance> groups;
+  final int belowIndividual;
+  final int invalid;
+  final int incomplete;
+
+  /// 'complies', 'fails' or 'pending'.
+  final String verdict;
+
+  factory GradeAcceptance.fromJson(Map<String, dynamic> j) => GradeAcceptance(
+        grade: j['grade'] as String? ?? '',
+        fck: jsonDouble(j['fck']) ?? 0,
+        sigma: jsonDouble(j['sigma']) ?? 0,
+        sigmaEstablished: j['sigmaSource'] == 'established',
+        results: jsonInt(j['results']) ?? 0,
+        groupMinMean: jsonDouble(j['groupMinMean']) ?? 0,
+        individualMin: jsonDouble(j['individualMin']) ?? 0,
+        groups: jsonList(j['groups']).whereType<Map>().map((g) => GroupAcceptance.fromJson(Map<String, dynamic>.from(g))).toList(),
+        belowIndividual: jsonInt(j['belowIndividual']) ?? 0,
+        invalid: jsonInt(j['invalid']) ?? 0,
+        incomplete: jsonInt(j['incomplete']) ?? 0,
+        verdict: j['verdict'] as String? ?? 'pending',
+      );
+
+  int get groupsFailed => groups.where((g) => g.complies == false).length;
+
+  /// Groups of four that missed the mean plus results under the individual minimum.
+  int get failures => groupsFailed + belowIndividual;
+}
+
+/// The grades from GET /qa/cube-tests; none from an older server.
+List<GradeAcceptance> acceptanceGrades(Object? payload) {
+  final acceptance = payload is Map ? payload['acceptance'] : null;
+  final grades = acceptance is Map ? acceptance['grades'] : null;
+  return jsonList(grades).whereType<Map>().map((g) => GradeAcceptance.fromJson(Map<String, dynamic>.from(g))).toList();
+}
+
 CubeStage cubeStageFrom(String? raw) => switch (raw) {
       '7D_DUE' => CubeStage.sevenDue,
       '7D_TESTED' => CubeStage.sevenTested,
@@ -82,6 +214,7 @@ class CubeTest {
     this.waterCementRatio,
     this.technicianName,
     this.remarks,
+    this.acceptance,
   });
 
   final String id;
@@ -116,6 +249,9 @@ class CubeTest {
   final String? technicianName;
   final String? remarks;
 
+  /// IS 456's verdict on the 28-day result; null until crushed at 28 days.
+  final SampleAcceptance? acceptance;
+
   static DateTime? _date(Object? v) => v is String && v.isNotEmpty ? DateTime.tryParse(v) : null;
 
   static List<double> _loads(Map<String, dynamic> j, String age) => [
@@ -148,6 +284,7 @@ class CubeTest {
         waterCementRatio: jsonDouble(j['waterCementRatio']),
         technicianName: j['technicianName'] as String?,
         remarks: j['remarks'] as String?,
+        acceptance: SampleAcceptance.fromJson(j['acceptance']),
       );
 
   /// The break someone has to do next, if any: '7d' or '28d'.

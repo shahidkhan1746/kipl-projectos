@@ -188,6 +188,23 @@ describe('QaService - Cube Tests Laboratory', () => {
       expect(res.items[0].sampleCode).toBe('CUB-1')
     })
 
+    it('judges 28-day results by IS 456 over the whole register, whatever the filter', async () => {
+      const days = ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04']
+      for (const [i, castDate] of days.entries()) {
+        const c = await service.createCubeTest({ projectId: 'proj-1', sampleCode: `G-${i + 1}`, pourLocation: 'IPS-1', grade: 'M25', castDate })
+        // 25.4 MPa each: every set reaches fck, the group of four does not reach 28.5.
+        await service.record28DayBreak(c.id, { loads28dKn: [571.5, 571.5, 571.5] })
+      }
+
+      const res = await service.listCubeTests('proj-1', '7D_DUE')
+
+      expect(res.items).toEqual([])
+      expect(res.acceptance.grades).toHaveLength(1)
+      expect(res.acceptance.grades[0]).toMatchObject({ grade: 'M25', groupMinMean: 28.5, individualMin: 22, verdict: 'fails' })
+      const all = await service.listCubeTests('proj-1')
+      expect(all.items.map((i: any) => i.acceptance?.status)).toEqual(['group_fails', 'group_fails', 'group_fails', 'group_fails'])
+    })
+
     it('counts due breaks off the stage rather than the raw status columns', async () => {
       const cast = new Date(Date.now() - 10 * 86400000).toISOString().split('T')[0]
       await service.createCubeTest({

@@ -246,6 +246,9 @@ class QaState {
   final List<CubeTest> cubes;
   final CubeStats cubeStats;
 
+  /// IS 456 acceptance by grade, over the whole register.
+  final List<GradeAcceptance> cubeAcceptance;
+
   /// The cube register failed to load; the rest of QA may still have.
   final String? cubesError;
   final String? message;
@@ -261,6 +264,7 @@ class QaState {
     this.pendingPhotos = const [],
     this.cubes = const [],
     this.cubeStats = const CubeStats(),
+    this.cubeAcceptance = const [],
     this.cubesError,
     this.message,
     this.error,
@@ -276,6 +280,7 @@ class QaState {
     List<Map<String, String>>? pendingPhotos,
     List<CubeTest>? cubes,
     CubeStats? cubeStats,
+    List<GradeAcceptance>? cubeAcceptance,
     String? Function()? cubesError,
     String? message,
     String? error,
@@ -290,6 +295,7 @@ class QaState {
         pendingPhotos: pendingPhotos ?? this.pendingPhotos,
         cubes: cubes ?? this.cubes,
         cubeStats: cubeStats ?? this.cubeStats,
+        cubeAcceptance: cubeAcceptance ?? this.cubeAcceptance,
         cubesError: cubesError == null ? this.cubesError : cubesError(),
         message: message,
         error: error,
@@ -438,7 +444,12 @@ class QaNotifier extends StateNotifier<QaState> {
           .map((c) => CubeTest.fromJson(Map<String, dynamic>.from(c)))
           .toList();
       final stats = data['stats'] is Map ? CubeStats.fromJson(Map<String, dynamic>.from(data['stats'] as Map)) : const CubeStats();
-      state = state.copyWith(cubes: items, cubeStats: stats, cubesError: () => null);
+      state = state.copyWith(
+        cubes: items,
+        cubeStats: stats,
+        cubeAcceptance: acceptanceGrades(data),
+        cubesError: () => null,
+      );
     } on DioException catch (error) {
       state = state.copyWith(cubesError: () => dioErrorMessage(error, 'The cube register could not be loaded.'));
     }

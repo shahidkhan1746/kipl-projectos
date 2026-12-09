@@ -12,6 +12,7 @@ import 'package:kipl_projectos/core/sync/sync_service.dart';
 import 'package:kipl_projectos/features/qa/cube_contract.dart';
 import 'package:kipl_projectos/features/qa/qa_provider.dart';
 import 'package:kipl_projectos/features/qa/screens/qa_screen.dart';
+import 'package:kipl_projectos/features/qa/widgets/cube_register.dart';
 import 'package:kipl_projectos/shared/theme/app_theme.dart';
 
 import 'support/platform_mocks.dart';
@@ -112,6 +113,7 @@ Map<String, dynamic> _cube(
   String fck = '25.00',
   String where = 'Aeration Tank 1',
   String element = 'Raft slab',
+  Map<String, dynamic>? acceptance,
 }) {
   final c = DateTime.parse(cast);
   String d(int days) => c.add(Duration(days: days)).toIso8601String().split('T').first;
@@ -137,6 +139,7 @@ Map<String, dynamic> _cube(
     'waterCementRatio': '0.45',
     'stage': stage,
     'atRisk': atRisk,
+    'acceptance': acceptance,
   };
 }
 
@@ -161,10 +164,14 @@ void main() {
         atRisk: true, loads7: [345, 360, 352], avg7: '15.66', predicted: '22.40', where: 'SBR basin wall'),
     _cube('C-019', 'M30', '2026-11-11', '28D_DUE',
         loads7: [520, 540, 515], avg7: '23.44', predicted: '33.10', fck: '30.00', where: 'Clarifier launder'),
+    // Under fck on its own (23.1), which the register called failed; IS 456
+    // only asks it to clear 22 and waits for a group of four.
     _cube('C-017', 'M25', '2026-11-01', 'PASSED',
-        loads7: [410, 425, 418], loads28: [640, 655, 636], avg7: '18.55', avg28: '28.65', where: 'Sludge sump'),
+        loads7: [410, 425, 418], loads28: [640, 655, 636], avg7: '18.55', avg28: '28.61', where: 'Sludge sump',
+        acceptance: {'status': 'pending', 'result': 28.61, 'group': 1, 'groupFilled': 2, 'groupMean': 25.84}),
     _cube('C-016', 'M25', '2026-10-20', 'FAILED',
-        loads7: [330, 340, 335], loads28: [515, 530, 512], avg7: '14.89', avg28: '23.12', where: 'Outfall chamber'),
+        loads7: [330, 340, 335], loads28: [515, 530, 512], avg7: '14.89', avg28: '23.07', where: 'Outfall chamber',
+        acceptance: {'status': 'pending', 'result': 23.07, 'group': 1, 'groupFilled': 2, 'groupMean': 25.84}),
   ].map(CubeTest.fromJson).toList();
 
   final ncrs = [
@@ -229,24 +236,67 @@ void main() {
     ncrs: ncrs,
     cubes: cubes,
     cubeStats: const CubeStats(totalSets: 6, pending7d: 1, pending28d: 1, passed: 1, failed: 1, atRisk: 1, passRate: 50),
+    cubeAcceptance: acceptanceGrades({
+      'acceptance': {
+        'grades': [
+          {
+            'grade': 'M25', 'fck': 25, 'sigma': 4, 'sigmaSource': 'assumed', 'results': 2,
+            'groupMinMean': 28.5, 'individualMin': 22, 'belowIndividual': 0, 'invalid': 0, 'incomplete': 0,
+            'verdict': 'pending',
+            'groups': [
+              {'number': 1, 'sampleIds': ['C-016', 'C-017'], 'mean': 25.84, 'complete': false, 'complies': null},
+            ],
+          },
+        ],
+      },
+    }),
+  );
+
+  // A grade that fails IS 456 twice over: four sets that each reached fck but
+  // whose group of four misses 28.5, then one set under the 22 floor.
+  final failing = QaState(
+    cubes: [
+      for (final (i, mpa) in [25.4, 25.6, 26.0, 25.2].indexed)
+        _cube('F-${i + 1}', 'M25', '2026-10-0${i + 1}', 'PASSED',
+            loads28: [(mpa * 22.5).round(), (mpa * 22.5).round(), (mpa * 22.5).round()], avg28: '$mpa',
+            acceptance: {'status': 'group_fails', 'result': mpa, 'group': 1, 'groupFilled': 4, 'groupMean': 25.55}),
+      _cube('F-5', 'M25', '2026-10-05', 'FAILED',
+          loads28: [473, 473, 472], avg28: '21.01', where: 'Outfall chamber',
+          acceptance: {'status': 'below_individual', 'result': 21.01, 'group': 2, 'groupFilled': 1, 'groupMean': 21.01}),
+    ].map(CubeTest.fromJson).toList(),
+    cubeAcceptance: acceptanceGrades({
+      'acceptance': {
+        'grades': [
+          {
+            'grade': 'M25', 'fck': 25, 'sigma': 4, 'sigmaSource': 'assumed', 'results': 5,
+            'groupMinMean': 28.5, 'individualMin': 22, 'belowIndividual': 1, 'invalid': 0, 'incomplete': 0,
+            'verdict': 'fails',
+            'groups': [
+              {'number': 1, 'sampleIds': ['F-1', 'F-2', 'F-3', 'F-4'], 'mean': 25.55, 'complete': true, 'complies': false},
+              {'number': 2, 'sampleIds': ['F-5'], 'mean': 21.01, 'complete': false, 'complies': null},
+            ],
+          },
+        ],
+      },
+    }),
   );
 
   late _SeededQa notifier;
 
-  Widget app() => ProviderScope(
+  Widget app([QaState? state]) => ProviderScope(
         overrides: [
           currentUserProvider.overrideWith((ref) => manager),
           qaProvider.overrideWith((ref) => notifier =
-              _SeededQa(Dio(), 'p1', 'Shahid', ref.watch(syncServiceProvider.notifier), seed)),
+              _SeededQa(Dio(), 'p1', 'Shahid', ref.watch(syncServiceProvider.notifier), state ?? seed)),
         ],
         child: MaterialApp(theme: AppTheme.dark, debugShowCheckedModeBanner: false, home: const QaScreen()),
       );
 
-  Future<void> open(WidgetTester t, {String? tab}) async {
+  Future<void> open(WidgetTester t, {String? tab, QaState? state}) async {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
-    await t.pumpWidget(app());
+    await t.pumpWidget(app(state));
     await t.pump(const Duration(milliseconds: 400));
     if (tab != null) {
       await t.ensureVisible(find.textContaining(tab).first);
@@ -255,6 +305,9 @@ void main() {
       await t.pumpAndSettle();
     }
   }
+
+  /// The cube register's own list, to scroll it rather than drag a row.
+  Finder cubeList() => find.descendant(of: find.byType(CubeRegister), matching: find.byType(Scrollable)).first;
 
   /// Scrolls the open sheet until [f] is built and on screen.
   Future<void> reveal(WidgetTester t, Finder f) => t.scrollUntilVisible(f, 200,
@@ -440,5 +493,45 @@ void main() {
     expect((queue.queued.single['pendingPhotos'] as List), hasLength(1));
     expect(qa.state.photoUrls, isEmpty);
     expect(qa.state.pendingPhotos, isEmpty);
+  });
+
+  testWidgets('cubes — IS 456 judges groups of four, not each set against fck', (t) async {
+    await withClock(Clock.fixed(today), () async {
+      await open(t, tab: 'Cubes', state: failing);
+      // Every one of F-1 to F-4 reached 25, and their group still fails.
+      expect(find.text('Group 1 fails'), findsWidgets);
+      expect(find.text('2 fail IS 456'), findsOneWidget);
+      expect(find.textContaining('0 of 1 group of four meet'), findsOneWidget);
+      expect(find.text('Does not comply'), findsOneWidget);
+      expect(find.text('Group 1 (F-1, F-2, F-3, F-4): 25.55 MPa, misses 28.5'), findsOneWidget);
+      expect(find.text('1 result under 22 MPa'), findsOneWidget);
+      expect(find.textContaining('IS 456 16.4'), findsOneWidget);
+      await snap(t, 'qa_cubes_is456');
+
+      await t.scrollUntilVisible(find.text('F-5 · M25'), 200, scrollable: cubeList());
+      await t.pumpAndSettle();
+      expect(find.text('Below 22 MPa'), findsOneWidget);
+      await t.tap(find.text('F-5 · M25'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('21.01 MPa is under the 22 MPa IS 456 allows for any single M25 result'), findsOneWidget);
+    });
+  });
+
+  testWidgets('cubes — a set under fck that clears 22 waits for its group', (t) async {
+    await withClock(Clock.fixed(today), () async {
+      await open(t, tab: 'Cubes');
+      await t.scrollUntilVisible(find.text('C-016 · M25'), 200, scrollable: cubeList());
+      await t.pumpAndSettle();
+      // Not "Failed", as the register used to say of 23.1 against 25.
+      expect(find.text('Group 1: 2 of 4'), findsNWidgets(2));
+      expect(find.text('Failed'), findsNothing);
+      await t.tap(find.text('C-016 · M25'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Group 1 has 2 of its 4 results, 25.84 MPa so far against 28.5 needed. '
+            'This result clears the 22 MPa minimum for any single M25 result.'),
+        findsOneWidget,
+      );
+    });
   });
 }

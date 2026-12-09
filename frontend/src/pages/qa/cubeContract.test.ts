@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   cubeCreatePayload, cubeBreakPayload, cubeLoads, strengthMpa, hasOutlier, num,
-  type CubeForm, type BreakForm, type CubeRow,
+  acceptanceGrades, acceptanceBadge, sigmaNote,
+  type CubeForm, type BreakForm, type CubeRow, type GradeAcceptance,
 } from './cubeContract'
 
 const form: CubeForm = {
@@ -165,5 +166,34 @@ describe('num', () => {
 
   it('returns null rather than NaN for junk', () => {
     expect(num('n/a')).toBeNull()
+  })
+})
+
+describe('IS 456 acceptance on the register', () => {
+  const grade: GradeAcceptance = {
+    grade: 'M25', fck: 25, sigma: 4, sigmaSource: 'assumed', results: 7,
+    groupMinMean: 28.5, individualMin: 22,
+    groups: [{ number: 1, sampleIds: ['a', 'b', 'c', 'd'], mean: 29.4, complete: true, complies: true }],
+    belowIndividual: 0, invalid: 0, incomplete: 0, verdict: 'complies',
+  }
+
+  it('reads the grades off the list response, and none off an older server', () => {
+    expect(acceptanceGrades({ items: [], acceptance: { grades: [grade] } })).toEqual([grade])
+    expect(acceptanceGrades({ items: [], stats: {} })).toEqual([])
+    expect(acceptanceGrades(null)).toEqual([])
+  })
+
+  it('names each verdict in words, never pass or fail on its own', () => {
+    const base = { result: 27, group: 2, groupFilled: 3, groupMean: 27.9 }
+    expect(acceptanceBadge({ ...base, status: 'pending' })).toEqual({ label: 'Group 2: 3 of 4', tone: 'info' })
+    expect(acceptanceBadge({ ...base, status: 'group_fails' })).toEqual({ label: 'Group 2 fails', tone: 'bad' })
+    expect(acceptanceBadge({ ...base, status: 'below_individual' }, 22)).toEqual({ label: 'Below 22 MPa', tone: 'bad' })
+    expect(acceptanceBadge({ ...base, status: 'complies' }).tone).toBe('good')
+    expect(acceptanceBadge({ ...base, status: 'invalid' }).label).toBe('Invalid sample')
+  })
+
+  it('says where σ came from', () => {
+    expect(sigmaNote(grade)).toBe('σ 4.0 assumed (Table 8) until 30 results; 7 so far')
+    expect(sigmaNote({ ...grade, sigmaSource: 'established', sigma: 2.034, results: 31 })).toBe('σ 2.03 from 31 results')
   })
 })

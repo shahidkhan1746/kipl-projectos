@@ -12,6 +12,7 @@ import { ConcreteStrengthPredictorService, CONCRETE_GRADE_CONFIGS } from './serv
 import { ConcreteGrade } from './dto/concrete-prediction.dto'
 import { resolveListLimit } from '../common/list-limit'
 import { cubeStage, cubeAtRisk, type CubeStage } from './cube-status'
+import { cubeAcceptance } from './cube-acceptance'
 
 /** A photo set on one NCR, at raising or at closing. */
 const MAX_NCR_PHOTOS = 10
@@ -421,10 +422,14 @@ export class QaService {
 
     // The stage is derived once here rather than left to each client to
     // reconstruct from three status columns and two date comparisons.
+    // IS 456 judges results in groups of four per grade, so acceptance is
+    // worked out over the whole register before any filter narrows it.
+    const acceptance = cubeAcceptance(rows)
     const items = rows.map(row => ({
       ...row,
       stage: cubeStage(row, today),
       atRisk: cubeAtRisk(row),
+      acceptance: acceptance.bySample[row.id] ?? null,
     }))
 
     // The filter runs on the derived stage the list exposes (7D_DUE, 28D_DUE…
@@ -441,6 +446,7 @@ export class QaService {
 
     return {
       items: shown,
+      acceptance: { basis: acceptance.basis, grades: acceptance.grades },
       stats: {
         totalSets: items.length,
         pending7d: countStage('7D_DUE'),
