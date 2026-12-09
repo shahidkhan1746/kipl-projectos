@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -64,24 +65,28 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          siteUpdatesProvider.overrideWith((ref) => _SeededNotifier(Dio(), seed)),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.dark,
-          home: const SiteUpdateScreen(),
+    // A fixed today, so the panel's "posted N days ago" is the same every run.
+    await withClock(Clock.fixed(DateTime(2026, 9, 6, 12)), () async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            siteUpdatesProvider.overrideWith((ref) => _SeededNotifier(Dio(), seed)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark,
+            home: const SiteUpdateScreen(),
+          ),
         ),
-      ),
-    );
-    // Fixed pumps rather than pumpAndSettle: the RefreshIndicator keeps a
-    // ticker alive, so "settled" never arrives.
-    await tester.pump(const Duration(milliseconds: 400));
+      );
+      // Fixed pumps rather than pumpAndSettle: the RefreshIndicator keeps a
+      // ticker alive, so "settled" never arrives.
+      await tester.pump(const Duration(milliseconds: 400));
 
-    await expectLater(
-      find.byType(SiteUpdateScreen),
-      matchesGoldenFile('goldens/site_updates.png'),
-    );
+      await expectLater(
+        find.byType(SiteUpdateScreen),
+        matchesGoldenFile('goldens/site_updates.png'),
+      );
+      expect(find.text('Posted 2 days ago'), findsOneWidget);
+    });
   });
 }

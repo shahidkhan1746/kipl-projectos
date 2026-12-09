@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/filter_bar.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../team_provider.dart';
@@ -194,18 +195,25 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
       );
     }
 
+    // The panel first, then each person as a slim card.
     return RefreshIndicator(
       onRefresh: notifier.fetchTeam,
-      child: ListView.separated(
-        padding: const EdgeInsets.only(bottom: Space.huge),
-        itemCount: members.length,
-        separatorBuilder: (_, __) =>
-            const Divider(indent: 72, endIndent: Space.gutter),
-        itemBuilder: (context, i) => _MemberRow(
-          member: members[i],
-          onCall: _makeCall,
-          onWhatsApp: _openWhatsApp,
-        ),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(Space.gutter, Space.md, Space.gutter, Space.huge),
+        itemCount: members.length + 1,
+        itemBuilder: (context, i) => i == 0
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: Space.lg),
+                child: _TeamPanel(all: state.members, shown: members.length),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(bottom: Space.sm),
+                child: _MemberRow(
+                  member: members[i - 1],
+                  onCall: _makeCall,
+                  onWhatsApp: _openWhatsApp,
+                ),
+              ),
       ),
     );
   }
@@ -242,7 +250,11 @@ class _MemberRow extends StatelessWidget {
     final phone = member.phone;
     final hasPhone = phone != null && phone.isNotEmpty;
 
-    return ListTile(
+    return EdgeCard(
+      tone: EdgeTone.violet,
+      child: ListTile(
+      contentPadding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
       leading: CircleAvatar(
         radius: 22,
         backgroundColor: theme.colorScheme.primaryContainer,
@@ -284,6 +296,51 @@ class _MemberRow extends StatelessWidget {
                 ),
               ],
             ),
+      ),
+    );
+  }
+}
+
+/// The directory at a glance, on the instrument panel.
+class _TeamPanel extends StatelessWidget {
+  const _TeamPanel({required this.all, required this.shown});
+
+  final List<TeamMember> all;
+  final int shown;
+
+  @override
+  Widget build(BuildContext context) {
+    final departments = all.map((m) => m.department.trim().toLowerCase()).where((d) => d.isNotEmpty).toSet().length;
+    final reachable = all.where((m) => m.phone != null && m.phone!.isNotEmpty).length;
+    final noPhone = all.length - reachable;
+    final (PanelTone tone, String chip) = noPhone > 0
+        ? (PanelTone.watch, noPhone == 1 ? '1 without a phone' : '$noPhone without a phone')
+        : (PanelTone.good, 'Everyone reachable');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Site directory'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(all.length == 1 ? '1 person' : '${all.length} people'),
+          const SizedBox(height: Space.md),
+          GlassStatRow(maxPerRow: 3, stats: [
+            GlassStat('Departments', '$departments', tone: PanelAccent.violet),
+            GlassStat('Reachable', '$reachable', tone: PanelAccent.green),
+            GlassStat('Showing', '$shown'),
+          ]),
+        ],
+      ),
     );
   }
 }

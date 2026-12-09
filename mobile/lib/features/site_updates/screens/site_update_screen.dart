@@ -1,8 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/widgets/status_pill.dart';
+import '../../../shared/widgets/instrument.dart';
+import '../../../shared/theme/tokens.dart';
 import '../site_updates_provider.dart';
 
 class SiteUpdateScreen extends ConsumerStatefulWidget {
@@ -32,6 +35,14 @@ class _SiteUpdateScreenState extends ConsumerState<SiteUpdateScreen> {
     _searchController.dispose();
     super.dispose();
   }
+
+  /// The card's edge, in the same meaning as the category pill.
+  EdgeTone _edgeFor(String category) => switch (category.toLowerCase()) {
+        'milestone' => EdgeTone.amber,
+        'civil' || 'mechanical' || 'electrical' => EdgeTone.blue,
+        'safety' => EdgeTone.red,
+        _ => EdgeTone.slate,
+      };
 
   StatusPillType _categoryPillType(String category) {
     switch (category.toLowerCase()) {
@@ -323,29 +334,21 @@ class _SiteUpdateScreenState extends ConsumerState<SiteUpdateScreen> {
                               ],
                             )
                           : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                              itemCount: items.length,
+                              padding: const EdgeInsets.fromLTRB(Space.gutter, Space.xs, Space.gutter, Space.xxl),
+                              itemCount: items.length + 1,
                               separatorBuilder: (context, index) =>
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: Space.md),
                               itemBuilder: (context, index) {
-                                final item = items[index];
+                                // The panel first, then the feed.
+                                if (index == 0) return _FeedPanel(all: state.updates);
+                                final item = items[index - 1];
                                 final isExpanded =
                                     _expandedDescriptions.contains(item.id);
                                 final isLongDesc =
                                     item.description.length > 160;
 
-                                return Container(
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .outlineVariant),
-                                  ),
-                                  padding: const EdgeInsets.all(14),
+                                return EdgeCard(
+                                  tone: _edgeFor(item.category),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -572,6 +575,55 @@ class _SiteUpdateScreenState extends ConsumerState<SiteUpdateScreen> {
                             ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The feed at a glance, on the instrument panel: how many updates, the
+/// photos and videos they carry, and how fresh the latest is.
+class _FeedPanel extends StatelessWidget {
+  const _FeedPanel({required this.all});
+
+  final List<SiteUpdateItem> all;
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = all.fold<int>(0, (s, u) => s + u.photos.length);
+    final videos = all.fold<int>(0, (s, u) => s + u.videos.length);
+    final milestones = all.where((u) => u.category.toLowerCase() == 'milestone').length;
+    final dates = [for (final u in all) if ((u.date ?? u.createdAt) != null) (u.date ?? u.createdAt)!];
+    final latest = dates.isEmpty ? null : dates.reduce((a, b) => a.isAfter(b) ? a : b);
+    final days = latest == null ? null : clock.now().difference(latest).inDays;
+    final (PanelTone tone, String chip) = days == null
+        ? (PanelTone.neutral, 'Nothing posted yet')
+        : days <= 7
+            ? (PanelTone.good, days == 0 ? 'Posted today' : days == 1 ? 'Posted yesterday' : 'Posted $days days ago')
+            : (PanelTone.watch, 'Last post $days days ago');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Site updates'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(all.length == 1 ? '1 update' : '${all.length} updates'),
+          const SizedBox(height: Space.md),
+          GlassStatRow(maxPerRow: 3, stats: [
+            GlassStat('Milestones', '$milestones', tone: PanelAccent.amber),
+            GlassStat('Photos', '$photos', tone: PanelAccent.blue),
+            GlassStat('Videos', '$videos', tone: PanelAccent.violet),
+          ]),
         ],
       ),
     );
