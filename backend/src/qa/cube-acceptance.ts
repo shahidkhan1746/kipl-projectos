@@ -39,6 +39,12 @@ export const IS456_ACCEPTANCE = {
   specimensPerSample: 3,
   /** cl. 9.2.4.1 / Table 11 note: thirty results establish σ. */
   establishedAfter: 30,
+  /**
+   * Table 8 note: its σ assumes weigh batching, controlled water and regular
+   * checks, as at the site's own batching plant. Where site control is
+   * poorer the assumed σ goes up by 1 N/mm²: set this to 1.
+   */
+  poorSiteControlSigma: 0,
 } as const
 
 /** Crushing area of the 150 mm cube, mm². */
@@ -51,9 +57,8 @@ const CUBE_AREA_MM2 = 22500
  */
 export function assumedSigma(grade: string): number {
   const n = Number(String(grade).replace(/[^0-9.]/g, ''))
-  if (!Number.isFinite(n) || n <= 15) return 3.5
-  if (n <= 25) return 4.0
-  return 5.0
+  const table8 = !Number.isFinite(n) || n <= 15 ? 3.5 : n <= 25 ? 4.0 : 5.0
+  return table8 + IS456_ACCEPTANCE.poorSiteControlSigma
 }
 
 export type SampleStatus =

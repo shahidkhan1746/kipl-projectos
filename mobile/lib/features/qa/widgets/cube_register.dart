@@ -39,6 +39,22 @@ String cubeStageLabel(CubeTest c, DateTime today) {
 
 String _mean(double v) => '${v.toStringAsFixed(2)} MPa';
 
+/// Ascending numbers as runs, in words: [1, 2, 3, 5, 7, 8] → '1 to 3, 5, 7 and 8'.
+String numberRuns(List<int> numbers) {
+  final runs = <String>[];
+  for (var i = 0; i < numbers.length;) {
+    var j = i;
+    while (j + 1 < numbers.length && numbers[j + 1] == numbers[j] + 1) {
+      j++;
+    }
+    runs.add(j - i >= 2 ? '${numbers[i]} to ${numbers[j]}' : j > i ? '${numbers[i]}, ${numbers[j]}' : '${numbers[i]}');
+    i = j + 1;
+  }
+  final flat = runs.join(', ');
+  final last = flat.lastIndexOf(', ');
+  return last < 0 ? flat : '${flat.substring(0, last)} and ${flat.substring(last + 2)}';
+}
+
 /// IS 456's verdict on a crushed set, in words.
 String acceptanceLabel(SampleAcceptance a, {double? individualMin}) => switch (a.status) {
       AcceptanceStatus.complies => 'Complies',
@@ -293,9 +309,11 @@ class GradeAcceptanceCard extends StatelessWidget {
     final status = context.status;
     final g = grade;
     String code(String id) => cubes.where((c) => c.id == id).firstOrNull?.sampleCode ?? id;
+    final filling = g.groups.any((x) => !x.complete);
     final (String verdict, StatusPillType pill, EdgeTone edge) = switch (g.verdict) {
       'fails' => ('Does not comply', StatusPillType.error, EdgeTone.red),
-      'complies' => ('Complies', StatusPillType.success, EdgeTone.green),
+      // Its last group still filling: complies as far as it has been judged.
+      'complies' => (filling ? 'Complies so far' : 'Complies', StatusPillType.success, EdgeTone.green),
       _ => ('Awaiting 4 results', StatusPillType.info, EdgeTone.slate),
     };
     // Every failed group, and the latest two; the rest summed up, so a long
@@ -304,7 +322,9 @@ class GradeAcceptanceCard extends StatelessWidget {
       for (var i = 0; i < g.groups.length; i++)
         if (g.groups[i].complies == false || i >= g.groups.length - 2) g.groups[i],
     ];
-    final earlierMet = g.groups.length - shown.length;
+    // Named from the groups actually left out (each met its mean), not
+    // counted from 1: a failed group shown above may sit between them.
+    final omitted = [for (final gr in g.groups) if (!shown.contains(gr)) gr.number];
 
     return EdgeCard(
       tone: edge,
@@ -334,9 +354,11 @@ class GradeAcceptanceCard extends StatelessWidget {
             style: theme.textTheme.labelSmall,
           ),
           const SizedBox(height: Space.sm),
-          if (earlierMet > 0)
+          if (omitted.isNotEmpty)
             Text(
-              earlierMet == 1 ? 'Group 1 met the mean.' : 'Groups 1 to $earlierMet met the mean.',
+              omitted.length == 1
+                  ? 'Group ${omitted.single} met the mean.'
+                  : 'Groups ${numberRuns(omitted)} met the mean.',
               style: theme.textTheme.labelMedium?.copyWith(color: status.success),
             ),
           for (final gr in shown)

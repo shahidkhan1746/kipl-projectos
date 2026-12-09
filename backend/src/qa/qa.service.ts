@@ -446,6 +446,9 @@ export class QaService {
 
     return {
       items: shown,
+      // IS 456 acceptance: the verdict. completedPassed, completedFailed and
+      // passRate below are each set's own mean against fck, kept for older
+      // app versions; they are not an IS 456 test and say nothing about it.
       acceptance: { basis: acceptance.basis, grades: acceptance.grades },
       stats: {
         totalSets: items.length,
@@ -501,7 +504,12 @@ export class QaService {
     if (same) return same
 
     const config = CONCRETE_GRADE_CONFIGS[dto.grade as ConcreteGrade]
-    const fckRequiredMpa = config?.fck ?? 25.0
+    // An unknown grade used to be stored with M25's 25 MPa, and then judged
+    // against it as though it were M25.
+    if (!config) {
+      throw new BadRequestException(`Grade ${dto.grade} is not one the register knows (${Object.keys(CONCRETE_GRADE_CONFIGS).join(', ')})`)
+    }
+    const fckRequiredMpa = config.fck
 
     const cast = new Date(dto.castDate)
     const d7 = new Date(cast)
@@ -554,6 +562,8 @@ export class QaService {
     if (loads.length === 0) {
       throw new BadRequestException('At least one positive crushing load (kN) must be provided')
     }
+    // Three columns hold them: a fourth was averaged in and then not kept.
+    if (loads.length > 3) throw new BadRequestException('A break is three cubes: give three loads, not ' + loads.length)
 
     const mpaValues = loads.map(l => (this.concretePredictor?.convertLoadToStrengthMpa(l, 150) ?? +( (l * 1000) / 22500 ).toFixed(2)))
     const avgStrength7dMpa = +(mpaValues.reduce((a, b) => a + b, 0) / mpaValues.length).toFixed(2)
@@ -604,6 +614,13 @@ export class QaService {
     const loads = (dto.loads28dKn || []).map(Number).filter(l => l > 0)
     if (loads.length === 0) {
       throw new BadRequestException('At least one positive crushing load (kN) must be provided')
+    }
+    if (loads.length > 3) throw new BadRequestException('A break is three cubes: give three loads, not ' + loads.length)
+    // An early crush is not a 28-day result, and IS 456 acceptance would
+    // count it as one.
+    const crushed = dto.breakDate || new Date().toISOString().split('T')[0]
+    if (cube.test28dDate && crushed < cube.test28dDate) {
+      throw new BadRequestException(`The 28-day break for this set falls on ${cube.test28dDate}; ${crushed} is too early`)
     }
 
     const mpaValues = loads.map(l => (this.concretePredictor?.convertLoadToStrengthMpa(l, 150) ?? +( (l * 1000) / 22500 ).toFixed(2)))

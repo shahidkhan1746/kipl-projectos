@@ -137,4 +137,11 @@ void main() {
     expect(g.failures, 3);
     expect(acceptanceGrades({'items': [], 'stats': {}}), isEmpty);
   });
+
+  test('group numbers read as runs, in words', () {
+    expect(numberRuns([1, 3]), '1 and 3');
+    expect(numberRuns([1, 2, 3, 5]), '1 to 3 and 5');
+    expect(numberRuns([1, 2, 4, 5]), '1, 2, 4 and 5');
+    expect(numberRuns([1, 2, 3, 5, 7, 8]), '1 to 3, 5, 7 and 8');
+  });
 }

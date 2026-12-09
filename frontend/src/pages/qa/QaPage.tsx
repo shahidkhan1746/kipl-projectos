@@ -576,7 +576,8 @@ export default function QaPage() {
                 const verdict = g.verdict === 'fails'
                   ? { label: 'Does not comply', tone: TONE.bad }
                   : g.verdict === 'complies'
-                    ? { label: 'Complies', tone: TONE.good }
+                    // Its last group still filling: complies as far as it has been judged.
+                    ? { label: g.groups.some(x => !x.complete) ? 'Complies so far' : 'Complies', tone: TONE.good }
                     : { label: 'Awaiting four results', tone: TONE.info }
                 return (
                   <div key={g.grade} style={{ borderTop:'1px solid #f1f5f9', paddingTop:10, display:'flex', flexDirection:'column', gap:4 }}>

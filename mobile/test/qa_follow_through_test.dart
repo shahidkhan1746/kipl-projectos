@@ -534,4 +534,34 @@ void main() {
       );
     });
   });
+
+  testWidgets('cubes — the grade card names the groups it leaves out, and says "so far"', (t) async {
+    GroupAcceptance group(int n, bool? ok) => GroupAcceptance(
+        number: n, sampleIds: ['g$n-a', 'g$n-b', 'g$n-c', 'g$n-d'], mean: ok == false ? 27.1 : 29.4, complete: ok != null, complies: ok);
+    Future<void> card(List<GroupAcceptance> groups, String verdict) async {
+      await t.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: GradeAcceptanceCard(
+            cubes: const [],
+            grade: GradeAcceptance(
+              grade: 'M25', fck: 25, sigma: 4, sigmaEstablished: false, results: groups.length * 4,
+              groupMinMean: 28.5, individualMin: 22, groups: groups, verdict: verdict,
+            ),
+          ),
+        ),
+      ));
+    }
+
+    // 1 met, 2 failed, 3 and 4 met, 5 filling: 2 is shown, so the summary
+    // is "1 and 3", not "1 to 2".
+    await card([group(1, true), group(2, false), group(3, true), group(4, true), group(5, null)], 'fails');
+    expect(find.text('Groups 1 and 3 met the mean.'), findsOneWidget);
+    expect(find.textContaining('Group 2 ('), findsOneWidget);
+
+    await card([group(1, true), group(2, true), group(3, null)], 'complies');
+    expect(find.text('Complies so far'), findsOneWidget);
+    await card([group(1, true), group(2, true)], 'complies');
+    expect(find.text('Complies'), findsOneWidget);
+  });
 }

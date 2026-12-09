@@ -76,6 +76,26 @@ describe('QaService - Cube Tests Laboratory', () => {
     expect(cubesInDb).toHaveLength(1)
   })
 
+  it('refuses a grade it has no target strength for, rather than judging it as M25', async () => {
+    await expect(service.createCubeTest({ projectId: 'proj-1', sampleCode: 'X-1', pourLocation: 'IPS-1', grade: 'M60', castDate: '2026-09-01' }))
+      .rejects.toThrow('Grade M60 is not one the register knows')
+    expect(cubesInDb).toHaveLength(0)
+  })
+
+  it('refuses a fourth load, which used to be averaged in and not kept', async () => {
+    const c = await service.createCubeTest({ projectId: 'proj-1', sampleCode: 'L-1', pourLocation: 'IPS-1', grade: 'M25', castDate: '2026-09-01' })
+    await expect(service.record7DayBreak(c.id, { loads7dKn: [400, 410, 405, 300] })).rejects.toThrow('give three loads, not 4')
+    await expect(service.record28DayBreak(c.id, { loads28dKn: [600, 610, 605, 500] })).rejects.toThrow('give three loads, not 4')
+  })
+
+  it('refuses a 28-day break before the 28th day, which acceptance would count', async () => {
+    const c = await service.createCubeTest({ projectId: 'proj-1', sampleCode: 'E-1', pourLocation: 'IPS-1', grade: 'M25', castDate: '2026-09-01' })
+    await expect(service.record28DayBreak(c.id, { loads28dKn: [600, 610, 605], breakDate: '2026-09-20' }))
+      .rejects.toThrow('falls on 2026-09-29; 2026-09-20 is too early')
+    const done = await service.record28DayBreak(c.id, { loads28dKn: [600, 610, 605], breakDate: '2026-09-29' })
+    expect(done.break28dDate).toBe('2026-09-29')
+  })
+
   it('records a cast once when the same set is sent again', async () => {
     const cast = {
       projectId: 'proj-1',

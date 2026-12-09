@@ -435,9 +435,15 @@ class QaNotifier extends StateNotifier<QaState> {
     state = state.copyWith(ncrs: list);
   }
 
+  /// Each fetch takes a ticket; an answer to an older one is dropped, so a slow
+  /// refresh cannot put back the register as it was before a newer save.
+  int _cubeFetch = 0;
+
   Future<void> fetchCubeTests() async {
+    final ticket = ++_cubeFetch;
     try {
       final res = await _dio.get(ApiEndpoints.qaCubeTests, queryParameters: {'projectId': _projectId});
+      if (ticket != _cubeFetch) return;
       final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : const <String, dynamic>{};
       final items = jsonList(data['items'])
           .whereType<Map>()
@@ -451,6 +457,7 @@ class QaNotifier extends StateNotifier<QaState> {
         cubesError: () => null,
       );
     } on DioException catch (error) {
+      if (ticket != _cubeFetch) return;
       state = state.copyWith(cubesError: () => dioErrorMessage(error, 'The cube register could not be loaded.'));
     }
   }
