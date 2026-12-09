@@ -10,6 +10,7 @@ import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../diesel_provider.dart';
 import '../widgets/diesel_visuals.dart';
+import '../widgets/pump_payment_sheet.dart';
 
 /// The site's diesel register on the phone: issue to a machine at the tank,
 /// enter a purchase, and see what is left.
@@ -487,6 +488,25 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
             Text('Pump account', style: theme.textTheme.titleSmall),
             const SizedBox(height: Space.sm),
             PumpCard(pump: state.pump!),
+            // Managers and accounts record payments, with the bank receipt.
+            if (ref.watch(currentUserProvider)?.canPayPump == true) ...[
+              const SizedBox(height: Space.md),
+              SizedBox(
+                height: Sizes.control,
+                child: FilledButton.icon(
+                  key: const ValueKey('recordPayment'),
+                  onPressed: () async {
+                    final saved = await showPumpPaymentSheet(context, state.pump!);
+                    if (saved == true && mounted) {
+                      final msg = ref.read(dieselProvider).message;
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg ?? 'Payment saved.')));
+                    }
+                  },
+                  icon: const Icon(Icons.account_balance_outlined),
+                  label: const Text('Record payment'),
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: Space.xl),
           Text('By machine this month', style: theme.textTheme.titleSmall),

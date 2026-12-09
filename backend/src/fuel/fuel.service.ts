@@ -5,7 +5,7 @@ import { ProjectsService } from '../projects/projects.service'
 import { User } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
-import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
+import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
 import { GENERATOR, MachineInput, matchLogbookName, meterText, normaliseName, readsMinutes, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
 
@@ -273,18 +273,45 @@ export class FuelService {
     const amount = Math.round(Number(dto.amount) * 100) / 100
     if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Enter the amount paid')
     const reference = text(dto.reference)
+    // The same form sent again (its reply was lost on the way back): answer with
+    // the payment already saved rather than saving it a second time.
+    const requestKey = text(dto.requestKey)
+    const replay = async () => requestKey ? this.supplierEntries.findOne({ where: { projectId: dto.projectId, requestKey } }) : null
+    const already = await replay()
+    if (already) return { entry: serialisePayment(already), warnings: [] }
     const earlier = await this.supplierEntries.find({ where: { projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', voidedAt: IsNull() } })
-    const saved = await this.supplierEntries.save(this.supplierEntries.create({
-      projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', date, amount,
-      litres: null, rate: null, mode: dto.mode ?? null, reference, remarks: text(dto.remarks),
-      recordedById: user.id, recordedByName: user.name ?? null,
-    }))
+    let saved: FuelSupplierEntry
+    try {
+      saved = await this.supplierEntries.save(this.supplierEntries.create({
+        projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', date, amount,
+        litres: null, rate: null, mode: dto.mode ?? null, reference, remarks: text(dto.remarks),
+        receiptUrl: text(dto.receiptUrl), requestKey, recordedById: user.id, recordedByName: user.name ?? null,
+      }))
+    } catch (error) {
+      // Two copies racing: the other one won, and it is the same payment.
+      const won = await replay()
+      if (won) return { entry: serialisePayment(won), warnings: [] }
+      throw error
+    }
     const warnings: { kind: 'possible_duplicate'; message: string }[] = []
     const same = earlier.find(e => (reference && normaliseName(e.reference) === normaliseName(reference)) || (e.date === date && Number(e.amount) === amount))
     if (same) {
       warnings.push({ kind: 'possible_duplicate', message: `A payment of ${rupees(Number(same.amount))} on ${same.date}${same.reference ? ` (ref ${same.reference})` : ''} is already recorded. If it is the same payment, void one of them.` })
     }
     return { entry: serialisePayment(saved), warnings }
+  }
+
+  /** Attach (or replace) the receipt of a payment already recorded. */
+  async attachReceipt(id: string, dto: FuelPaymentReceiptDto, user: User) {
+    await this.authorize(dto.projectId, user)
+    const existing = await this.supplierEntries.findOne({ where: { id, projectId: dto.projectId, entryType: 'payment' } })
+    if (!existing) throw new NotFoundException('Payment not found')
+    if (existing.voidedAt) throw new BadRequestException('This payment is voided')
+    // Only the receipt column, and only while the payment is still live: a
+    // void saved meanwhile is never overwritten by this.
+    const result = await this.supplierEntries.update({ id, projectId: dto.projectId, entryType: 'payment', voidedAt: IsNull() }, { receiptUrl: dto.receiptUrl.trim() })
+    if (!result.affected) throw new BadRequestException('This payment is voided')
+    return serialisePayment((await this.supplierEntries.findOne({ where: { id } }))!)
   }
 
   async voidPayment(id: string, dto: FuelVoidDto, user: User) {

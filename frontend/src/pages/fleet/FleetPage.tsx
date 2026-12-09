@@ -54,12 +54,18 @@ function StatCard({ icon, label, value, sub, color }: any) {
   )
 }
 
+/** Who keeps the Fleet logbook: the server's FLEET_ROLES. */
+const LOGBOOK_ROLES = ['super_admin', 'admin', 'project_manager', 'engineer', 'supervisor']
+
 export default function FleetPage() {
   const { activeProjectId } = useAuthStore()
   const authUser = useAuthStore(s => s.user)
+  // Accounts open this page for the diesel register's pump account; the
+  // logbook's server is closed to them, so they see the register only.
+  const canLogbook = LOGBOOK_ROLES.includes(authUser?.role ?? '')
   // Logbook or diesel register, kept in the address so a refresh or a shared link opens the same view.
   const [params, setParams] = useSearchParams()
-  const view: 'logbook' | 'diesel' = params.get('view') === 'diesel' ? 'diesel' : 'logbook'
+  const view: 'logbook' | 'diesel' = !canLogbook || params.get('view') === 'diesel' ? 'diesel' : 'logbook'
   const showView = (v: 'logbook' | 'diesel') => setParams(p => { const q = new URLSearchParams(p); if (v === 'diesel') q.set('view', 'diesel'); else q.delete('view'); return q })
   const qc = useQueryClient()
   const [tab, setTab] = useState<'vehicle'|'plant'>('vehicle')
@@ -70,10 +76,12 @@ export default function FleetPage() {
   const { data: dash } = useQuery({
     queryKey: ['fleet-dash', activeProjectId],
     queryFn: () => fleetApi.dashboard(activeProjectId || undefined).then(r => r.data),
+    enabled: canLogbook,
   })
   const { data: logs = [], isError: logsError, refetch: refetchLogs } = useQuery({
     queryKey: ['fleet-logs', activeProjectId],
     queryFn: () => fleetApi.list({ projectId: activeProjectId || undefined }).then(r => r.data),
+    enabled: canLogbook,
   })
 
   const saveMut = useMutation({
@@ -275,7 +283,7 @@ export default function FleetPage() {
       </div>
 
       {/* Logbook | Diesel register */}
-      <div role="group" aria-label="Fleet view" style={{ display:'inline-flex', alignSelf:'flex-start', background:C.bg, border:`1.5px solid ${C.border}`, borderRadius:12, padding:4, gap:4 }}>
+      {canLogbook && <div role="group" aria-label="Fleet view" style={{ display:'inline-flex', alignSelf:'flex-start', background:C.bg, border:`1.5px solid ${C.border}`, borderRadius:12, padding:4, gap:4 }}>
         {([['logbook', 'Logbook', <Wrench key="w" size={15}/>], ['diesel', 'Diesel register', <GasPump key="g" size={15}/>]] as const).map(([v, label, icon]) => (
           <button key={v} aria-pressed={view === v} onClick={() => showView(v)}
             style={{ display:'flex', alignItems:'center', gap:7, padding:'8px 16px', borderRadius:9, border:'none', cursor:'pointer', fontSize:13,
@@ -284,7 +292,7 @@ export default function FleetPage() {
             {icon}{label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {view === 'diesel' ? (
         activeProjectId

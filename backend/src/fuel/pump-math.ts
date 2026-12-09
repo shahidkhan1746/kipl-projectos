@@ -18,11 +18,13 @@ export interface PumpEntryInput {
   id: string; entryType: 'payment' | 'lift'; date: string; createdAt: Date | string
   amount: number; litres: number | null; rate: number | null
   mode: string | null; reference: string | null; remarks: string | null; recordedByName: string | null
+  receiptUrl?: string | null
 }
 
 export interface PumpPurchaseInput {
   id: string; date: string; createdAt: Date | string
   litres: number; rate: number | null; amount: number | null; billNo: string | null; remarks: string | null
+  photoUrl?: string | null
 }
 
 export interface PumpLine {
@@ -40,6 +42,8 @@ export interface PumpLine {
   reference: string | null
   remarks: string | null
   recordedByName: string | null
+  /** The paper behind the line: a payment's bank receipt, a purchase's slip photo. */
+  receiptUrl: string | null
   /** The advance left after this line. Negative means the pump is giving credit. */
   balance: number
 }
@@ -76,6 +80,7 @@ export function pumpAccount(
       id: e.id, kind: e.entryType, date: e.date, at: at(e.createdAt), amount: Number(e.amount), estimated: false,
       litres: e.litres === null ? null : Number(e.litres), rate: e.rate === null ? null : Number(e.rate),
       mode: e.mode, reference: e.reference, remarks: e.remarks, recordedByName: e.recordedByName,
+      receiptUrl: e.receiptUrl ?? null,
     })),
     ...purchases.map(p => {
       const billed = p.amount ?? (p.rate !== null ? p.litres * p.rate : null)
@@ -84,6 +89,7 @@ export function pumpAccount(
         id: p.id, kind: 'purchase' as const, date: p.date, at: at(p.createdAt), amount: round(amount), estimated: billed === null,
         litres: p.litres, rate: p.rate ?? (billed === null ? supplier.rate : null),
         mode: null, reference: p.billNo, remarks: p.remarks, recordedByName: null,
+        receiptUrl: p.photoUrl ?? null,
       }
     }),
   ].sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at)

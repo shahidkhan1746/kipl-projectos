@@ -144,6 +144,10 @@ export class FuelSupplierEntry extends BaseEntity {
   /** The bank's transaction reference, the cheque number, or the pump's receipt number. */
   @Column({ type: 'varchar', length: 80, nullable: true }) reference: string | null
   @Column({ type: 'text', nullable: true }) remarks: string | null
+  /** Payments: the bank's confirmation or the cheque, as uploaded (photo or PDF). */
+  @Column({ name: 'receipt_url', type: 'text', nullable: true }) receiptUrl: string | null
+  /** Sent once per payment form: a retry with the same key is the same payment. */
+  @Column({ name: 'request_key', type: 'varchar', length: 64, nullable: true }) requestKey: string | null
   @Column({ name: 'recorded_by_id', type: 'uuid', nullable: true }) recordedById: string | null
   @Column({ name: 'recorded_by_name', type: 'varchar', length: 120, nullable: true }) recordedByName: string | null
   @Column({ name: 'voided_at', type: 'timestamp', nullable: true }) voidedAt: Date | null

@@ -544,7 +544,7 @@ class MachineUseCard extends StatelessWidget {
 
 /// The advance with the filling station as a fuel card: what is left, how much
 /// diesel that buys, and a bar of how much of everything paid is still unused.
-/// Below it, the totals. Payments are recorded on the website.
+/// Below it, the totals. Managers and accounts record payments on the app or the website.
 class PumpCard extends StatelessWidget {
   const PumpCard({super.key, required this.pump});
 
@@ -776,7 +776,7 @@ class PumpCard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: Space.xs),
           child: Text(
-            'Payments to the pump are recorded on the website, by managers and accounts.',
+            'Managers and accounts record payments to the pump, with the bank receipt, here or on the website.',
             style: theme.textTheme.bodySmall,
           ),
         ),

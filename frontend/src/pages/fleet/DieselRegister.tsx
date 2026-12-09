@@ -125,7 +125,7 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
         <ul>{reg.summary.warnings.map((w, i) => <li key={i}>{describeWarning(w)}</li>)}</ul>
       </div>}
 
-      {reg.pump && <PumpPanel pump={reg.pump} canPay={canPay} onPay={() => setPaying(true)} onRate={() => setRating(true)} onVoid={setVoidingPump} />}
+      {reg.pump && <PumpPanel pump={reg.pump} projectId={projectId} canPay={canPay} onPay={() => setPaying(true)} onRate={() => setRating(true)} onVoid={setVoidingPump} onAttached={() => void refresh()} />}
 
       <div className="dz-panel dz-trend">
         <h2><ChartLineUp size={18} weight="duotone" />Stock through {monthName} <small>End-of-day balance, with each day&apos;s purchases and issues</small></h2>
@@ -242,7 +242,28 @@ function MachineCard({ m, share }: { m: MachineUse; share: number }) {
  * balance after it. The card's meter is the share of everything paid that is
  * still unused.
  */
-function PumpPanel({ pump, canPay, onPay, onRate, onVoid }: { pump: PumpAccount; canPay: boolean; onPay: () => void; onRate: () => void; onVoid: (l: PumpLine) => void }) {
+/** A receipt for a payment recorded without one: pick the file, and it is uploaded and kept with the payment. */
+function AttachReceipt({ line, projectId, onDone }: { line: PumpLine; projectId: string; onDone: () => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const mutation = useMutation({
+    mutationFn: async (file: File) => {
+      const problem = receiptProblem(file)
+      if (problem) throw new Error(problem)
+      const url = (await fuelApi.uploadPaymentReceipt(file)).data.url
+      return (await fuelApi.attachPaymentReceipt(line.id, projectId, url)).data
+    },
+    onSuccess: () => { toast.success('Receipt attached'); onDone() },
+    onError: e => toast.error(message(e)),
+  })
+  return <>
+    <button type="button" className="dz-linkbtn dz-receipt-link" disabled={mutation.isPending} onClick={() => input.current?.click()}>
+      <Receipt size={13} />{mutation.isPending ? 'Uploading…' : 'Attach receipt'}
+    </button>
+    <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) mutation.mutate(f) }} />
+  </>
+}
+
+function PumpPanel({ pump, projectId, canPay, onPay, onRate, onVoid, onAttached }: { pump: PumpAccount; projectId: string; canPay: boolean; onPay: () => void; onRate: () => void; onVoid: (l: PumpLine) => void; onAttached: () => void }) {
   const [all, setAll] = useState(false)
   const newestFirst = [...pump.lines].reverse()
   const shown = all ? newestFirst : newestFirst.slice(0, 6)
@@ -287,7 +308,11 @@ function PumpPanel({ pump, canPay, onPay, onRate, onVoid }: { pump: PumpAccount;
         {shown.map(l => <tr key={`${l.kind}-${l.id}`} className={`dz-pl-${l.kind}${l.balance < 0 ? ' dz-negative' : ''}`}>
           <td className="dz-nowrap">{shortDate(l.date)}</td>
           <td><span className={`dz-kind dz-kind-pump-${l.kind}`}>{PUMP_KIND_LABEL[l.kind]}</span>{l.remarks && <small>{l.remarks}</small>}</td>
-          <td>{[l.mode, l.reference ? (l.kind === 'payment' ? l.reference : `Receipt ${l.reference}`) : null].filter(Boolean).join(' · ') || '—'}</td>
+          <td>{[l.mode, l.reference ? (l.kind === 'payment' ? l.reference : `Receipt ${l.reference}`) : null].filter(Boolean).join(' · ') || '—'}
+            {l.receiptUrl
+              ? <a className="dz-receipt-link" href={l.receiptUrl} target="_blank" rel="noopener noreferrer"><Receipt size={13} />{l.kind === 'payment' ? 'Bank receipt' : 'Slip'}</a>
+              : canPay && l.kind === 'payment' && <AttachReceipt line={l} projectId={projectId} onDone={onAttached} />}
+          </td>
           <td className="dz-num">{l.litres !== null ? litres(l.litres) : ''}</td>
           <td className="dz-num dz-in">{l.kind === 'payment' ? rupees(l.amount) : ''}</td>
           <td className="dz-num dz-out">{l.kind === 'payment' ? '' : <>{rupees(l.amount)}{l.estimated && <small title="No bill amount: valued at the pump's rate">at the pump rate</small>}</>}</td>
@@ -309,22 +334,36 @@ function PumpStat({ icon, tone, label, value, sub }: { icon: ReactNode; tone: st
   </div>
 }
 
+/** Receipts are photos or PDFs, and a phone photo of a bank screen is well under this. */
+const RECEIPT_MAX_MB = 20
+const receiptProblem = (f: File | null) =>
+  !f ? null : !/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.type) ? 'Choose a photo (JPEG, PNG or WebP) or a PDF of the receipt'
+    : f.size > RECEIPT_MAX_MB * 1024 * 1024 ? `The receipt is over ${RECEIPT_MAX_MB} MB` : null
+
 function PaymentDialog({ pump, projectId, today, onClose, onSaved }: { pump: PumpAccount; projectId: string; today: string; onClose: () => void; onSaved: () => void }) {
   const [date, setDate] = useState(today)
   const [amount, setAmount] = useState('')
   const [mode, setMode] = useState<PaymentMode | ''>('NEFT')
   const [reference, setReference] = useState('')
   const [remarks, setRemarks] = useState('')
+  const [receipt, setReceipt] = useState<File | null>(null)
+  // One per form: Save pressed again after a lost reply is the same payment.
+  const [requestKey] = useState(() => `pay-${crypto.randomUUID()}`)
   const value = Number(amount)
   const mutation = useMutation({
-    mutationFn: async () => (await fuelApi.createPayment({ projectId, supplierId: pump.supplier.id, date, amount: value, mode: mode || null, reference: reference.trim() || null, remarks: remarks.trim() || null })).data,
+    // The receipt goes up first, so a payment is never saved pointing at a file that failed.
+    mutationFn: async () => {
+      const receiptUrl = receipt ? (await fuelApi.uploadPaymentReceipt(receipt)).data.url : null
+      return (await fuelApi.createPayment({ projectId, supplierId: pump.supplier.id, date, amount: value, mode: mode || null, reference: reference.trim() || null, remarks: remarks.trim() || null, receiptUrl, requestKey })).data
+    },
     onSuccess: saved => {
       toast.success(`${rupees(value)} paid to ${pump.supplier.name}`)
       for (const w of saved.warnings) toast.error(w.message)
       onSaved()
     },
   })
-  const blocked = !date || !(value > 0)
+  const badReceipt = receiptProblem(receipt)
+  const blocked = !date || !(value > 0) || !!badReceipt
   return <Modal open title={`Payment to ${pump.supplier.name}`} width={520} onClose={() => { if (!mutation.isPending) onClose() }}
     footer={<div className="dz-form-footer"><button type="button" onClick={onClose} disabled={mutation.isPending}>Cancel</button><button type="submit" form="dz-payment" className="dz-success" disabled={blocked || mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save payment'}</button></div>}>
     <form id="dz-payment" className="dz-form" onSubmit={e => { e.preventDefault(); if (!blocked) mutation.mutate() }}>
@@ -335,6 +374,10 @@ function PaymentDialog({ pump, projectId, today, onClose, onSaved }: { pump: Pum
         <label>{mode === 'Cheque' ? 'Cheque number' : 'Bank reference'}<input value={reference} maxLength={80} onChange={e => setReference(e.target.value)} placeholder={mode === 'Cheque' ? '' : 'e.g. 814629437'} /></label>
       </div>
       <label>Remarks<textarea maxLength={1000} value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="e.g. Advance for December" /></label>
+      <label>Bank receipt or cheque (photo or PDF)
+        <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e => setReceipt(e.target.files?.[0] ?? null)} />
+        {badReceipt ? <small className="dz-field-error">{badReceipt}</small> : <small>Optional. Kept with the payment, for accounts and audit.</small>}
+      </label>
       {value > 0 && <p className="dz-note">The advance goes from {rupees(pump.balance)} to {rupees(pump.balance + value)}{pump.supplier.rate ? `, about ${litres(Math.floor((pump.balance + value) / pump.supplier.rate))} of diesel at ₹${perLitre(pump.supplier.rate)}` : ''}.</p>}
       {mutation.isError && <div className="dz-error" role="alert">{message(mutation.error)}</div>}
     </form>

@@ -22,7 +22,8 @@ export const ALL_LINKS = [
   { section:'SITE',      label:'Site Diary',    path:'/diary',              icon:BookOpen,     roles:['super_admin','admin','project_manager','engineer','supervisor','liaison_officer'] },
   { section:'SITE',      label:'Quality (QA)',  path:'/qa',                 icon:CheckSquare,  roles:['super_admin','admin','project_manager','engineer','qa_engineer'] },
   { section:'SITE',      label:'JHA Compliance', path:'/jha',               icon:Trophy,       roles:['super_admin','admin','project_manager','engineer','qa_engineer'] },
-  { section:'SITE',      label:'Fleet & Plant Log', path:'/fleet', icon:Truck, roles:['super_admin','admin','project_manager','engineer','supervisor'] },
+  // Accounts come for the diesel register's pump account (payments and receipts), not the logbook.
+  { section:'SITE',      label:'Fleet & Plant Log', path:'/fleet', icon:Truck, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant'] },
   { section:'SITE',      label:'O&M (STP)',         path:'/om',    icon:Drop,  roles:['super_admin','admin','project_manager','engineer','qa_engineer'] },
   { section:'SITE',      label:'Material Log / Register', path:'/material-register', icon:Package, roles:['super_admin','admin','project_manager','engineer','supervisor'] },
   { section:'OFFICE', label:'Assets & Inventory', path:'/assets', icon:Package, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant','hr_officer'] },

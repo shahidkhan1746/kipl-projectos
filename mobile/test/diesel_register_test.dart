@@ -25,7 +25,25 @@ class _SeededDiesel extends DieselNotifier {
     _sent.add(payload);
     return super.submit(payload);
   }
+
+  @override
+  Future<bool> recordPayment({
+    required String date,
+    required double amount,
+    String? mode,
+    String? reference,
+    String? remarks,
+    String? receiptPath,
+    String? supplierId,
+    String? requestKey,
+  }) async {
+    _paid.add({'date': date, 'amount': amount, 'mode': mode, 'reference': reference, 'remarks': remarks, 'receiptPath': receiptPath, 'supplierId': supplierId, 'requestKey': requestKey});
+    return true;
+  }
 }
+
+/// Payments the form saved, newest last.
+final _paid = <Map<String, dynamic>>[];
 
 /// What the form sent, newest last.
 final _sent = <Map<String, dynamic>>[];
@@ -452,6 +470,47 @@ void main() {
       await t.pumpAndSettle();
       await scrollTo(t, find.text('Hour meter (hours)'));
       expect(fieldHolds(t, '1094'), isFalse);
+    });
+
+    testWidgets('a supervisor sees the pump account but cannot record a payment', (t) async {
+      await settle(t, app());
+      await t.tap(find.text('Stock'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.text('Pump account'));
+      expect(find.byKey(const ValueKey('recordPayment')), findsNothing);
+    });
+
+    testWidgets('accounts record a payment to the pump, with the advance it leaves', (t) async {
+      _paid.clear();
+      await settle(t, app(user: viewer));
+      await t.tap(find.text('Stock'));
+      await t.pumpAndSettle();
+      await scrollTo(t, find.byKey(const ValueKey('recordPayment')));
+      await t.tap(find.byKey(const ValueKey('recordPayment')));
+      await t.pumpAndSettle();
+      expect(find.text('Payment to Hazratbal Filling Station'), findsOneWidget);
+
+      // No amount: refused, nothing saved.
+      await t.tap(find.text('Save payment'));
+      await t.pumpAndSettle();
+      expect(find.text('Enter the amount paid'), findsOneWidget);
+      expect(_paid, isEmpty);
+
+      await t.enterText(find.descendant(of: find.byKey(const ValueKey('payAmount')), matching: find.byType(TextField)), '1000000');
+      await t.enterText(find.descendant(of: find.byKey(const ValueKey('payReference')), matching: find.byType(TextField)), '815394703');
+      await t.pumpAndSettle();
+      expect(find.text('The advance goes from ${rupeesLabel(_pump.balance)} to ${rupeesLabel(_pump.balance + 1000000)}.'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Save payment'), 200,
+          scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+      await t.tap(find.text('Save payment'));
+      await t.pumpAndSettle();
+      expect(_paid.single, containsPair('amount', 1000000.0));
+      expect(_paid.single, containsPair('mode', 'NEFT'));
+      expect(_paid.single, containsPair('reference', '815394703'));
+      expect(_paid.single['receiptPath'], isNull);
+      expect(_paid.single['requestKey'], startsWith('pay-'));
+      // The sheet closes once saved.
+      expect(find.text('Payment to Hazratbal Filling Station'), findsNothing);
     });
 
     testWidgets('people without field rights can look but not record', (t) async {
