@@ -33,8 +33,10 @@ pump AS (
   WHERE id = 'f0e17000-0000-4000-8000-000000000201'::uuid
     AND project_id = '4a5176c7-0f53-42cc-bbd8-1a7259648a96'
 ),
+-- The pump's own purchases only: another supplier's bill that happens to carry
+-- the same number must not use up a pump receipt.
 purchases AS (
-  SELECT f.* FROM fuel_entries f JOIN pump p ON f.project_id = p.project_id
+  SELECT f.* FROM fuel_entries f JOIN pump p ON f.project_id = p.project_id AND f.supplier_id = p.id
   WHERE f.entry_type = 'receipt' AND f.fuel_type = 'diesel' AND f.voided_at IS NULL
 ),
 -- Sheet lines whose receipt number is not already on a purchase (typed by
@@ -49,7 +51,7 @@ unused AS (
 -- The pump's purchases still without a number, in the order they were entered.
 open AS (
   SELECT f.id, f.date, f.litres, row_number() OVER (PARTITION BY f.date, f.litres ORDER BY f.created_at, f.id) AS k
-  FROM purchases f JOIN pump p ON f.supplier_id = p.id
+  FROM purchases f
   WHERE NULLIF(trim(f.bill_no), '') IS NULL
 )
 UPDATE fuel_entries f
@@ -57,4 +59,22 @@ SET bill_no = u.receipt,
     remarks = COALESCE(NULLIF(trim(f.remarks), ''), 'HFS V.No ' || u.vno),
     updated_at = now()
 FROM open o JOIN unused u ON u.date = o.date AND u.litres = o.litres AND u.k = o.k
-WHERE f.id = o.id;
+-- Still blank as it is written: a number typed meanwhile is never replaced.
+WHERE f.id = o.id AND NULLIF(trim(f.bill_no), '') IS NULL;
+
+-- A pump purchase someone had already numbered with its sheet receipt gets
+-- the V.No in its remarks too, if they are empty.
+WITH sheet (vno, date, receipt) AS (VALUES
+  (2110, '2026-11-22'::date, '4649'), (2111, '2026-11-25'::date, '4782'), (2112, '2026-11-28'::date, '5401'),
+  (2113, '2026-12-01'::date, '5437'), (2114, '2026-12-03'::date, '5629'), (2115, '2026-12-03'::date, '5407'),
+  (2116, '2026-12-04'::date, '5408'), (2117, '2026-12-07'::date, '5411'), (2118, '2026-12-08'::date, '5413'),
+  (2119, '2026-12-08'::date, '5417')
+)
+UPDATE fuel_entries f
+SET remarks = 'HFS V.No ' || s.vno, updated_at = now()
+FROM sheet s
+WHERE f.project_id = '4a5176c7-0f53-42cc-bbd8-1a7259648a96'
+  AND f.supplier_id = 'f0e17000-0000-4000-8000-000000000201'::uuid
+  AND f.entry_type = 'receipt' AND f.voided_at IS NULL
+  AND f.date = s.date AND f.bill_no ~ ('(^|[^0-9])' || s.receipt || '([^0-9]|$)')
+  AND NULLIF(trim(f.remarks), '') IS NULL;
