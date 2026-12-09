@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
@@ -103,13 +104,17 @@ class _LeaveScreenState extends ConsumerState<LeaveScreen> {
             Space.huge,
           ),
           children: [
+            _LeavePanel(items: state.items),
+            // Clear of the panel's glow, which reaches below it.
+            const SizedBox(height: Space.xxl),
             if (state.error != null) ...[
               InlineErrorBanner(
                   message: state.error!, onRetry: notifier.refresh),
               const SizedBox(height: Space.lg),
             ],
             if (state.message != null) ...[
-              _Note(state.message!),
+              // A submission result, which is not an error and should not look like one.
+              NoteCard(icon: Icons.check_circle_outline, tone: context.status.success, text: state.message!),
               const SizedBox(height: Space.lg),
             ],
             Form(
@@ -256,8 +261,65 @@ class _History extends StatelessWidget {
 
     return Column(
       children: [
-        for (final record in state.items) _LeaveRow(record: record),
+        for (final record in state.items) ...[
+          _LeaveRow(record: record),
+          const SizedBox(height: Space.sm),
+        ],
       ],
+    );
+  }
+}
+
+/// Calendar days an application covers, both ends counted; null if a date
+/// does not parse.
+int? _leaveDays(LeaveRecord r) {
+  final from = DateTime.tryParse(r.fromDate), to = DateTime.tryParse(r.toDate);
+  if (from == null || to == null) return null;
+  return DateTime(to.year, to.month, to.day).difference(DateTime(from.year, from.month, from.day)).inDays + 1;
+}
+
+/// Your applications at a glance, on the instrument panel: what is still
+/// waiting on a decision, and the days the approved ones cover.
+class _LeavePanel extends StatelessWidget {
+  const _LeavePanel({required this.items});
+
+  final List<LeaveRecord> items;
+
+  @override
+  Widget build(BuildContext context) {
+    bool isStatus(LeaveRecord r, String s) => r.status.toLowerCase() == s;
+    final pending = items.where((r) => !isStatus(r, 'approved') && !isStatus(r, 'rejected') && !isStatus(r, 'cancelled')).length;
+    final approved = items.where((r) => isStatus(r, 'approved')).toList();
+    final rejected = items.where((r) => isStatus(r, 'rejected')).length;
+    final days = approved.fold<int>(0, (s, r) => s + (_leaveDays(r) ?? 0));
+    final (PanelTone tone, String chip) = pending > 0
+        ? (PanelTone.watch, 'Awaiting a decision')
+        : (PanelTone.good, 'Nothing pending');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Your leave'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(days == 1 ? '1 day approved' : '$days days approved'),
+          const SizedBox(height: Space.md),
+          GlassStatRow(maxPerRow: 3, stats: [
+            GlassStat('Pending', '$pending', tone: pending > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Approved', '${approved.length}', tone: PanelAccent.green),
+            GlassStat('Rejected', '$rejected', tone: rejected > 0 ? PanelAccent.red : PanelInk.ink),
+          ]),
+        ],
+      ),
     );
   }
 }
@@ -289,60 +351,50 @@ class _LeaveRow extends StatelessWidget {
         ? 'Leave'
         : record.leaveType[0].toUpperCase() + record.leaveType.substring(1);
 
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(type),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(_span),
-          if (record.reason?.trim().isNotEmpty == true)
-            Text(
-              record.reason!.trim(),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
-            ),
-        ],
-      ),
-      trailing: StatusPill(
-        label: record.status,
-        type: _tone,
-        emphasis: StatusEmphasis.subtle,
-      ),
-    );
-  }
-}
-
-/// A submission result, which is not an error and should not look like one.
-class _Note extends StatelessWidget {
-  const _Note(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final status = context.status;
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: status.successContainer,
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: status.success.withValues(alpha: 0.35)),
-      ),
+    final days = _leaveDays(record);
+    final edge = switch (record.status.toLowerCase()) {
+      'approved' => EdgeTone.green,
+      'rejected' => EdgeTone.red,
+      'cancelled' => EdgeTone.slate,
+      _ => EdgeTone.amber,
+    };
+    return EdgeCard(
+      tone: edge,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.check_circle_outline,
-              size: Sizes.iconInline, color: status.onSuccessContainer),
-          const SizedBox(width: Space.sm),
           Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: status.onSuccessContainer),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: Space.sm,
+                  runSpacing: Space.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(type, style: theme.textTheme.titleSmall),
+                    if (days != null)
+                      Text(days == 1 ? '1 day' : '$days days',
+                          style: theme.textTheme.titleSmall?.copyWith(color: edge.from, fontWeight: FontWeight.w800)),
+                  ],
+                ),
+                const SizedBox(height: Space.xs),
+                Text(_span, style: theme.textTheme.bodyMedium),
+                if (record.reason?.trim().isNotEmpty == true)
+                  Text(
+                    record.reason!.trim(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+              ],
             ),
+          ),
+          const SizedBox(width: Space.sm),
+          StatusPill(
+            label: record.status,
+            type: _tone,
+            emphasis: StatusEmphasis.subtle,
           ),
         ],
       ),

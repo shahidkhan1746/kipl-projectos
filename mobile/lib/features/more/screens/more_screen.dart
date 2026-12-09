@@ -7,6 +7,7 @@ import '../../../core/project_info.dart';
 import '../../../core/sync/sync_service.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 
 /// Everything the four tabs do not reach.
 ///
@@ -306,8 +307,9 @@ class _Destination extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The panel's lit badge in the one brand colour, as on the dashboard's shortcuts.
     return ListTile(
-      leading: Icon(icon, size: Sizes.iconAction),
+      leading: IconBadge(icon: icon, tone: Theme.of(context).colorScheme.primary),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: Icon(

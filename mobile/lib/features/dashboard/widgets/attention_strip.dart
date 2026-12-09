@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../shared/theme/status_colors.dart';
+import '../../../shared/widgets/instrument.dart';
 
 /// One thing that needs a decision, with a count.
 class AttentionItem {
@@ -34,31 +35,10 @@ class AttentionStrip extends StatelessWidget {
     final live = items.where((i) => (i.count ?? 0) > 0).toList();
 
     if (live.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        decoration: BoxDecoration(
-          color: context.status.successContainer,
-          borderRadius: BorderRadius.circular(10),
-          border:
-              Border.all(color: context.status.success.withValues(alpha: 0.35)),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.check_circle_outline,
-                size: 16, color: context.status.success),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Nothing needs your attention right now',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: context.status.success,
-                ),
-              ),
-            ),
-          ],
-        ),
+      return NoteCard(
+        icon: Icons.check_circle_outline,
+        tone: context.status.success,
+        text: 'Nothing needs your attention right now',
       );
     }
 

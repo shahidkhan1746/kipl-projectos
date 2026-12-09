@@ -5,6 +5,7 @@ import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
@@ -392,15 +393,21 @@ class _QaScreenState extends ConsumerState<QaScreen>
       );
     }
 
+    // The panel first, then each inspection as a card.
     return RefreshIndicator(
       onRefresh: notifier.init,
-      child: ListView.separated(
-        padding: const EdgeInsets.only(bottom: Space.huge),
-        itemCount: state.inspections.length,
-        separatorBuilder: (_, __) =>
-            const Divider(indent: Space.gutter, endIndent: Space.gutter),
-        itemBuilder: (context, i) =>
-            _InspectionRow(inspection: state.inspections[i]),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(Space.gutter, Space.lg, Space.gutter, Space.huge),
+        itemCount: state.inspections.length + 1,
+        itemBuilder: (context, i) => i == 0
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: Space.lg),
+                child: _InspectionsPanel(inspections: state.inspections),
+              )
+            : Padding(
+                padding: const EdgeInsets.only(bottom: Space.sm),
+                child: _InspectionRow(inspection: state.inspections[i - 1]),
+              ),
       ),
     );
   }
@@ -421,7 +428,7 @@ class _QaScreenState extends ConsumerState<QaScreen>
         ),
         children: [
           if (!canManage) ...[
-            _Note(
+            NoteCard(
               icon: Icons.lock_outline,
               tone: status.warning,
               text: 'You have read-only access to QA records.',
@@ -594,17 +601,28 @@ class _QaScreenState extends ConsumerState<QaScreen>
           )
         : RefreshIndicator(
             onRefresh: notifier.init,
-            child: ListView.separated(
-              padding: const EdgeInsets.only(bottom: 88),
-              itemCount: state.ncrs.length,
-              separatorBuilder: (_, __) =>
-                  const Divider(indent: Space.gutter, endIndent: Space.gutter),
-              itemBuilder: (context, i) => _NcrRow(
-                ncr: state.ncrs[i],
-                canManage: canManage,
-                isSubmitting: state.isSubmitting,
-                onClose: () => _showCloseNcrDialog(state.ncrs[i]),
-              ),
+            child: ListView.builder(
+              // Clears the extended FAB, which would otherwise sit on the last card.
+              padding: const EdgeInsets.fromLTRB(Space.gutter, Space.lg, Space.gutter, 96),
+              itemCount: state.ncrs.length + 1,
+              itemBuilder: (context, i) {
+                if (i == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: Space.lg),
+                    child: _NcrPanel(ncrs: state.ncrs),
+                  );
+                }
+                final ncr = state.ncrs[i - 1];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: Space.sm),
+                  child: _NcrRow(
+                    ncr: ncr,
+                    canManage: canManage,
+                    isSubmitting: state.isSubmitting,
+                    onClose: () => _showCloseNcrDialog(ncr),
+                  ),
+                );
+              },
             ),
           );
 
@@ -617,6 +635,117 @@ class _QaScreenState extends ConsumerState<QaScreen>
         icon: const Icon(Icons.add_alert_outlined),
         label: const Text('Raise NCR'),
         onPressed: _showRaiseNcrSheet,
+      ),
+    );
+  }
+}
+
+/// The inspections at a glance, on the instrument panel: the pass rate as
+/// a lit bar, then passed, conditional, failed and how many raised an NCR.
+class _InspectionsPanel extends StatelessWidget {
+  const _InspectionsPanel({required this.inspections});
+
+  final List<QaInspectionItem> inspections;
+
+  @override
+  Widget build(BuildContext context) {
+    int count(String result) => inspections.where((i) => i.overallResult == result).length;
+    final passed = count('passed');
+    final conditional = count('conditional');
+    final failed = count('failed');
+    final ncrs = inspections.where((i) => i.ncrRaised).length;
+    final judged = passed + conditional + failed;
+    final (PanelTone tone, String chip) = failed > 0
+        ? (PanelTone.low, failed == 1 ? '1 failed' : '$failed failed')
+        : conditional > 0
+            ? (PanelTone.watch, '$conditional conditional')
+            : (PanelTone.good, 'All passed');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Inspections'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure(judged == 0 ? 'No results yet' : '${(passed * 100 / judged).round()}% passed'),
+          const SizedBox(height: Space.xs),
+          PanelText('$passed of $judged inspections passed outright.', faint: true),
+          const SizedBox(height: Space.sm),
+          GlowBar(
+            fraction: judged == 0 ? 0 : passed / judged,
+            colors: [PanelTone.good.from, PanelTone.good.to],
+            glow: PanelTone.good.glow,
+            onPanel: true,
+            height: 8,
+          ),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Passed', '$passed', tone: PanelAccent.green),
+            GlassStat('Conditional', '$conditional', tone: conditional > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Failed', '$failed', tone: failed > 0 ? PanelAccent.red : PanelInk.ink),
+            GlassStat('NCR raised', '$ncrs', tone: ncrs > 0 ? PanelAccent.amber : PanelInk.ink),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+/// The non-conformances at a glance: how many are open, by severity.
+class _NcrPanel extends StatelessWidget {
+  const _NcrPanel({required this.ncrs});
+
+  final List<NcrItem> ncrs;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = ncrs.where((n) => n.isOpen).toList();
+    int sev(String s) => open.where((n) => n.severity == s).length;
+    final critical = sev('critical');
+    final major = sev('major');
+    final minor = open.length - critical - major;
+    final closed = ncrs.length - open.length;
+    final (PanelTone tone, String chip) = critical > 0
+        ? (PanelTone.low, critical == 1 ? '1 critical open' : '$critical critical open')
+        : open.isNotEmpty
+            ? (PanelTone.watch, '${open.length} open')
+            : (PanelTone.good, 'All closed');
+    return HeroPanel(
+      tone: tone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              const PanelEyebrow('Non-conformance'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          PanelFigure('${open.length} open'),
+          const SizedBox(height: Space.xs),
+          PanelText('$closed of ${ncrs.length} corrected and closed.', faint: true),
+          const SizedBox(height: Space.md),
+          GlassStatRow(stats: [
+            GlassStat('Critical', '$critical', tone: critical > 0 ? PanelAccent.red : PanelInk.ink),
+            GlassStat('Major', '$major', tone: major > 0 ? PanelAccent.amber : PanelInk.ink),
+            GlassStat('Minor', '$minor'),
+            GlassStat('Closed', '$closed', tone: PanelAccent.green),
+          ]),
+        ],
       ),
     );
   }
@@ -660,13 +789,9 @@ class _ChecklistProgress extends StatelessWidget {
           ],
         ),
         const SizedBox(height: Space.sm),
-        ClipRRect(
-          borderRadius: Radii.fullAll,
-          child: LinearProgressIndicator(
-            value: fraction,
-            minHeight: 6,
-            backgroundColor: theme.colorScheme.surfaceContainer,
-          ),
+        GlowBar(
+          fraction: fraction,
+          colors: failed > 0 ? [EdgeTone.red.from, EdgeTone.red.to] : [EdgeTone.blue.from, EdgeTone.blue.to],
         ),
       ],
     );
@@ -779,11 +904,13 @@ class _InspectionRow extends StatelessWidget {
       _ => StatusPillType.error,
     };
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.gutter,
-        vertical: Space.md,
-      ),
+    return EdgeCard(
+      tone: switch (inspection.overallResult) {
+        'passed' => EdgeTone.green,
+        'conditional' => EdgeTone.amber,
+        'failed' => EdgeTone.red,
+        _ => EdgeTone.slate,
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -868,11 +995,15 @@ class _NcrRow extends StatelessWidget {
       _ => StatusPillType.neutral,
     };
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.gutter,
-        vertical: Space.md,
-      ),
+    // While open, the edge is its severity; once closed, green.
+    return EdgeCard(
+      tone: !ncr.isOpen
+          ? EdgeTone.green
+          : switch (ncr.severity) {
+              'critical' => EdgeTone.red,
+              'major' => EdgeTone.amber,
+              _ => EdgeTone.slate,
+            },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -948,41 +1079,6 @@ class _NcrRow extends StatelessWidget {
               ),
             ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.tone, required this.text});
-
-  final IconData icon;
-  final Color tone;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.10),
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: tone.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: Sizes.iconInline, color: tone),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurface),
-            ),
-          ),
         ],
       ),
     );

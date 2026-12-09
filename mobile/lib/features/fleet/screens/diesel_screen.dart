@@ -5,6 +5,7 @@ import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../diesel_provider.dart';
@@ -184,7 +185,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           DieselStockBanner(state: state),
           const SizedBox(height: Space.lg),
           if (!canRecord) ...[
-            _Note(
+            NoteCard(
               icon: Icons.lock_outline,
               tone: status.warning,
               text: 'You can see the register, but only supervisors, '
@@ -349,7 +350,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
             ),
             ],
             if (machine?.staff == true)
-              _Note(
+              NoteCard(
                 icon: Icons.person_outline,
                 tone: status.neutral,
                 text: '${machine!.name} is ${machine.ownerName ?? 'a staff member'}\'s own vehicle. '
@@ -357,7 +358,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
                     'but is listed apart from the machines. No meter reading is needed.',
               ),
             if (machine?.hired == true)
-              _Note(
+              NoteCard(
                 icon: Icons.handshake_outlined,
                 tone: status.warning,
                 text: '${machine!.name} is hired from ${machine.ownerName}. '
@@ -418,11 +419,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           ),
           if (state.message != null) ...[
             const SizedBox(height: Space.lg),
-            _Note(icon: Icons.check_circle_outline, tone: status.success, text: state.message!),
+            NoteCard(icon: Icons.check_circle_outline, tone: status.success, text: state.message!),
           ],
           if (state.error != null) ...[
             const SizedBox(height: Space.lg),
-            _Note(icon: Icons.error_outline, tone: status.danger, text: state.error!),
+            NoteCard(icon: Icons.error_outline, tone: status.danger, text: state.error!),
           ],
           const SizedBox(height: Space.xxl),
           SizedBox(
@@ -462,11 +463,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           DieselStockHero(state: state),
           for (final w in state.warnings) ...[
             const SizedBox(height: Space.md),
-            _Note(icon: Icons.warning_amber_rounded, tone: status.warning, text: w),
+            NoteCard(icon: Icons.warning_amber_rounded, tone: status.warning, text: w),
           ],
           for (final f in state.hiredByFirm.entries) ...[
             const SizedBox(height: Space.md),
-            _Note(
+            NoteCard(
               icon: Icons.handshake_outlined,
               tone: status.neutral,
               text: '${litresLabel(f.value)} went into ${f.key}\'s machines this '
@@ -475,7 +476,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           ],
           for (final p in state.staffByPerson.entries) ...[
             const SizedBox(height: Space.md),
-            _Note(
+            NoteCard(
               icon: Icons.person_outline,
               tone: status.neutral,
               text: '${litresLabel(p.value)} given to ${p.key} this month for their own '
@@ -591,38 +592,6 @@ class _EntryTile extends StatelessWidget {
               style: theme.textTheme.titleSmall?.copyWith(
                   color: entry.isOut ? theme.colorScheme.onSurface : status.success)),
           Text('left ${litresLabel(entry.balance)}', style: theme.textTheme.labelSmall),
-        ],
-      ),
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.tone, required this.text});
-
-  final IconData icon;
-  final Color tone;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.10),
-        borderRadius: Radii.controlAll,
-        border: Border.all(color: tone.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: Sizes.iconInline, color: tone),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text(text,
-                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurface)),
-          ),
         ],
       ),
     );

@@ -7,6 +7,7 @@ import '../../../core/sync/sync_service.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/status_pill.dart';
 import '../../attendance/attendance_provider.dart';
 import '../../../core/project_info.dart';
@@ -310,7 +311,7 @@ class DashboardScreen extends ConsumerWidget {
                   Expanded(
                     child: _buildMetricCard(
                       context,
-                      'TODAY',
+                      'Today',
                       DateFormatters.formatIndian(DateTime.now()),
                       Icons.calendar_today_outlined,
                       Theme.of(context).colorScheme.primary,
@@ -320,7 +321,7 @@ class DashboardScreen extends ConsumerWidget {
                   Expanded(
                     child: _buildMetricCard(
                       context,
-                      'PUNCH STATUS',
+                      'Punch status',
                       attState.todayRecord?.isCheckedIn == true
                           ? 'Active on Site'
                           : 'Not Punched',
@@ -480,37 +481,8 @@ class DashboardScreen extends ConsumerWidget {
     String value,
     IconData icon,
     Color color,
-  ) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: Radii.cardAll,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(label, style: theme.textTheme.labelMedium),
-              ),
-              Icon(icon, size: Sizes.iconInline, color: color),
-            ],
-          ),
-          const SizedBox(height: Space.sm),
-          Text(
-            value,
-            style: theme.textTheme.titleSmall?.copyWith(color: color),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-    );
-  }
+  ) =>
+      StatCard(icon: icon, tone: color, label: label, value: value, margin: EdgeInsets.zero);
 
   /// One destination in the launcher grid.
   ///
@@ -529,6 +501,9 @@ class DashboardScreen extends ConsumerWidget {
     required VoidCallback onTap,
   }) {
     final theme = Theme.of(context);
+    final tint = theme.colorScheme.primary;
+    // The panel's lit badge and a wash of the one brand colour: every
+    // destination the same tint, so colour stays free to mean "act on this".
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
       borderRadius: Radii.cardAll,
@@ -539,14 +514,18 @@ class DashboardScreen extends ConsumerWidget {
           padding: const EdgeInsets.all(Space.md),
           decoration: BoxDecoration(
             borderRadius: Radii.cardAll,
-            border: Border.all(color: theme.colorScheme.outlineVariant),
+            border: Border.all(color: tint.withValues(alpha: 0.22)),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [tint.withValues(alpha: 0.10), tint.withValues(alpha: 0.0)],
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Icon(icon,
-                  color: theme.colorScheme.primary, size: Sizes.iconAction),
+              IconBadge(icon: icon, tone: tint),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

@@ -6,6 +6,7 @@ import '../../../core/project_info.dart';
 import '../../../core/utils/date_formatters.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
+import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/location_disclosure.dart';
 import '../attendance_provider.dart';
 
@@ -76,8 +77,17 @@ class AttendanceScreen extends ConsumerWidget {
 
             _PunchPanel(state: state),
 
-            const SizedBox(height: Space.lg),
-            _TodayLog(record: state.todayRecord),
+            // What happened after the fact: an offline queue, a server
+            // rejection, a successful punch. Under the panel, in the theme's
+            // colours, so they read in both themes.
+            if (state.message != null) ...[
+              const SizedBox(height: Space.md),
+              NoteCard(icon: Icons.check_circle, tone: context.status.success, text: state.message!),
+            ],
+            if (state.error != null) ...[
+              const SizedBox(height: Space.md),
+              NoteCard(icon: Icons.error_outline, tone: context.status.danger, text: state.error!),
+            ],
 
             const SizedBox(height: Space.lg),
             _SiteDetails(state: state),
@@ -88,56 +98,11 @@ class AttendanceScreen extends ConsumerWidget {
   }
 }
 
-/// Where the worker stands, as one line the button can be read against.
-class _ReadinessLine extends StatelessWidget {
-  const _ReadinessLine({required this.state});
-
-  final AttendanceState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final status = context.status;
-    final geo = state.geofence;
-    final inside = geo?.isInside ?? false;
-
-    final (Color tone, IconData icon) = state.isCheckingProximity
-        ? (status.neutral, Icons.gps_not_fixed)
-        : inside
-            ? (status.success, Icons.gps_fixed)
-            : geo?.errorMessage != null || geo?.needsPermission == true
-                ? (status.danger, Icons.gps_off)
-                : (status.warning, Icons.gps_not_fixed);
-
-    // statusLabel is the one formatter for this, shared with the dashboard.
-    // Both screens used to format distanceMeters themselves and disagreed
-    // about the no-fix case: this one printed "Outside Geofence (Infinity km
-    // away)" while the dashboard crashed on Infinity.round().
-    final label = state.isCheckingProximity
-        ? 'Checking your position…'
-        : geo?.statusLabel ?? 'Waiting for a GPS position';
-
-    return Row(
-      children: [
-        Icon(icon, size: Sizes.icon, color: tone),
-        const SizedBox(width: Space.sm),
-        Expanded(
-          child: Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: tone,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The reason this screen exists.
+/// The reason this screen exists, on the instrument panel: where the worker
+/// stands, the one punch button, and today's log under it.
 ///
-/// First on the page, and the only thing on it that is 56dp tall.
+/// The button is still the first thing that can be pressed, and the blocker
+/// is still said under it before the tap, not after.
 class _PunchPanel extends ConsumerWidget {
   const _PunchPanel({required this.state});
 
@@ -145,8 +110,6 @@ class _PunchPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final status = context.status;
     final notifier = ref.read(attendanceProvider.notifier);
 
     final record = state.todayRecord;
@@ -158,194 +121,127 @@ class _PunchPanel extends ConsumerWidget {
     final blocker = checkedIn ? null : checkInBlocker(state.geofence);
     final canPunch = !state.isSubmitting && blocker == null;
 
-    return Container(
-      padding: const EdgeInsets.all(Space.lg),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: Radii.cardAll,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
+    final geo = state.geofence;
+    final inside = geo?.isInside ?? false;
+    final (PanelTone tone, String chip) = checkedOut
+        ? (PanelTone.good, 'Day recorded')
+        : state.isCheckingProximity
+            ? (PanelTone.neutral, 'Checking position')
+            : inside
+                ? (PanelTone.good, 'Inside the site')
+                : geo?.errorMessage != null || geo?.needsPermission == true
+                    ? (PanelTone.low, 'No position')
+                    : (PanelTone.watch, 'Outside the site');
+
+    // statusLabel is the one formatter for this, shared with the dashboard.
+    final where = state.isCheckingProximity
+        ? 'Checking your position…'
+        : geo?.statusLabel ?? 'Waiting for a GPS position';
+
+    final verified = record?.geoVerified == true;
+    final hours = record?.hoursWorked;
+
+    return HeroPanel(
+      tone: tone,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!checkedOut) _ReadinessLine(state: state),
-          if (!checkedOut) const SizedBox(height: Space.lg),
-
-          // State in one line, not three. The old panel said it with a 48px
-          // icon, a heading and the button label — all carrying the same fact.
-          Text(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              PanelEyebrow('Today · ${DateFormatters.shortDate.format(clock.now())}'),
+              PanelChip(label: chip, tone: tone),
+            ],
+          ),
+          const SizedBox(height: Space.md),
+          // State in one line: the old panel said it three times over.
+          PanelFigure(
             checkedOut
                 ? 'Day recorded'
                 : checkedIn
-                    ? 'On site since '
-                        '${DateFormatters.formatTime(record?.checkInTime)}'
+                    ? 'On site since ${DateFormatters.formatTime(record?.checkInTime)}'
                     : 'Not checked in yet',
-            style: theme.textTheme.titleMedium,
+            size: 22,
+            shrink: false,
           ),
-          const SizedBox(height: Space.xs),
-          Text(
-            DateFormatters.shortDate.format(clock.now()),
-            style: theme.textTheme.labelMedium,
-          ),
-
-          const SizedBox(height: Space.xl),
-
+          if (!checkedOut) ...[
+            const SizedBox(height: Space.xs),
+            PanelText(where),
+          ],
+          const SizedBox(height: Space.lg),
           if (checkedOut)
-            Row(
+            const Row(
               children: [
-                Icon(Icons.check_circle_outline,
-                    size: Sizes.icon, color: status.success),
-                const SizedBox(width: Space.sm),
-                Expanded(
-                  child: Text(
-                    'You logged a full day on site.',
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: status.success),
-                  ),
-                ),
+                PanelIcon(icon: Icons.check_circle_outline, tone: PanelAccent.green),
+                SizedBox(width: Space.sm),
+                Expanded(child: PanelText('You logged a full day on site.')),
               ],
             )
           else ...[
-            SizedBox(
-              height: 56,
-              child: FilledButton.icon(
-                onPressed: canPunch
-                    ? (checkedIn
-                        ? notifier.punchCheckOut
-                        : notifier.punchCheckIn)
-                    : null,
-                icon: state.isSubmitting
-                    ? const SizedBox(
-                        width: Sizes.icon,
-                        height: Sizes.icon,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : Icon(checkedIn ? Icons.logout : Icons.login),
-                label: Text(checkedIn ? 'Punch out' : 'Punch in'),
-                style: FilledButton.styleFrom(
-                  backgroundColor:
-                      checkedIn ? status.danger : theme.colorScheme.primary,
-                  foregroundColor: Colors.white,
-                  textStyle: theme.textTheme.titleMedium,
-                ),
-              ),
+            PanelButton(
+              label: checkedIn ? 'Punch out' : 'Punch in',
+              icon: checkedIn ? Icons.logout : Icons.login,
+              busy: state.isSubmitting,
+              color: checkedIn ? const Color(0xFFDC2626) : null,
+              onPressed: canPunch ? (checkedIn ? notifier.punchCheckOut : notifier.punchCheckIn) : null,
             ),
-
-            // The blocker, under the button it disables. Saying this here
-            // rather than as a banner after the tap is the whole point: a
-            // worker 40m short of the fence can walk the 40m instead of
-            // pressing a button that was never going to work.
+            // The blocker, under the button it disables: a worker 40m short
+            // of the fence can walk the 40m instead of pressing a button that
+            // was never going to work.
             if (blocker != null && !state.isSubmitting) ...[
               const SizedBox(height: Space.md),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline,
-                      size: Sizes.iconInline, color: theme.colorScheme.outline),
+                  const Icon(Icons.info_outline, size: Sizes.iconInline, color: PanelInk.faint),
                   const SizedBox(width: Space.sm),
-                  Expanded(
-                    child: Text(blocker, style: theme.textTheme.bodySmall),
-                  ),
+                  Expanded(child: PanelText(blocker, faint: true)),
                 ],
               ),
             ],
           ],
-
-          // The provider still reports what happened after the fact — an
-          // offline queue, a server rejection, a successful punch.
-          if (state.message != null) ...[
-            const SizedBox(height: Space.md),
-            _Note(
-                text: state.message!,
-                tone: status.success,
-                icon: Icons.check_circle),
-          ],
-          if (state.error != null) ...[
-            const SizedBox(height: Space.md),
-            _Note(
-                text: state.error!,
-                tone: status.danger,
-                icon: Icons.error_outline),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note({required this.text, required this.tone, required this.icon});
-
-  final String text;
-  final Color tone;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: Sizes.iconInline, color: tone),
-        const SizedBox(width: Space.sm),
-        Expanded(
-          child: Text(
-            text,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: tone),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// What today's record holds, as a table rather than four floating figures.
-class _TodayLog extends StatelessWidget {
-  const _TodayLog({required this.record});
-
-  final AttendanceRecord? record;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final status = context.status;
-
-    final verified = record?.geoVerified == true;
-    final punchedIn = record?.isCheckedIn == true;
-
-    return _Section(
-      title: "Today's log",
-      child: Column(
-        children: [
-          _Row(
-            label: 'Check in',
-            value: DateFormatters.formatTime(record?.checkInTime),
-          ),
-          _Row(
-            label: 'Check out',
-            value: DateFormatters.formatTime(record?.checkOutTime),
-          ),
-          _Row(
-            label: 'Hours',
-            value: record?.hoursWorked == null
-                ? '—'
-                : '${record!.hoursWorked!.toStringAsFixed(1)} h',
-          ),
-          _Row(
-            label: 'GPS',
-            // Colour is not the only carrier: the words say it too, which is
-            // what a colour-blind worker and a screen reader both need.
-            value: verified
-                ? 'Verified at site'
-                : punchedIn
-                    ? 'Not verified'
-                    : '—',
-            valueColor: verified
-                ? status.success
-                : punchedIn
-                    ? status.warning
-                    : theme.colorScheme.onSurface,
-          ),
+          const SizedBox(height: Space.lg),
+          const PanelEyebrow("Today's log", faint: true),
+          const SizedBox(height: Space.sm),
+          GlassTileGrid(tiles: [
+            GlassTile(
+              icon: Icons.login,
+              tone: PanelAccent.green,
+              label: 'Check in',
+              value: DateFormatters.formatTime(record?.checkInTime),
+            ),
+            GlassTile(
+              icon: Icons.logout,
+              tone: PanelAccent.amber,
+              label: 'Check out',
+              value: DateFormatters.formatTime(record?.checkOutTime),
+            ),
+            GlassTile(
+              icon: Icons.schedule,
+              tone: PanelAccent.blue,
+              label: 'Hours',
+              value: hours == null ? '—' : '${hours.toStringAsFixed(1)} h',
+            ),
+            // The words say it as well as the colour, for a colour-blind
+            // worker and a screen reader alike.
+            GlassTile(
+              icon: verified ? Icons.gps_fixed : Icons.gps_not_fixed,
+              tone: verified
+                  ? PanelAccent.green
+                  : checkedIn
+                      ? PanelAccent.amber
+                      : PanelAccent.slate,
+              label: 'GPS',
+              value: verified
+                  ? 'Verified at site'
+                  : checkedIn
+                      ? 'Not verified'
+                      : '—',
+            ),
+          ]),
         ],
       ),
     );
@@ -416,34 +312,6 @@ class _SiteDetails extends StatelessWidget {
   }
 }
 
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(Space.lg),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: Radii.cardAll,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: theme.textTheme.titleSmall),
-          const SizedBox(height: Space.md),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
 /// A label and its value, aligned down a column.
 ///
 /// Side by side at normal text sizes, because a table of four facts is read by
@@ -456,11 +324,10 @@ class _Section extends StatelessWidget {
 /// and left its label alone on the line above, and the four rows stopped
 /// agreeing on where the label column started.
 class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value, this.valueColor});
+  const _Row({required this.label, required this.value});
 
   final String label;
   final String value;
-  final Color? valueColor;
 
   static const _labelWidth = 92.0;
 
@@ -474,7 +341,7 @@ class _Row extends StatelessWidget {
     final valueWidget = Text(
       value,
       style: theme.textTheme.bodySmall?.copyWith(
-        color: valueColor ?? theme.colorScheme.onSurface,
+        color: theme.colorScheme.onSurface,
         fontWeight: FontWeight.w600,
       ),
     );
