@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
@@ -10,6 +11,10 @@ import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
 import '../qa_provider.dart';
+import '../widgets/cube_register.dart';
+import '../widgets/inspection_detail_sheet.dart';
+import '../widgets/ncr_detail_sheet.dart';
+import '../widgets/qa_photos.dart';
 
 /// Quality inspections and non-conformance reports.
 ///
@@ -64,11 +69,13 @@ class _QaScreenState extends ConsumerState<QaScreen>
   final _ncrDescFocus = FocusNode();
   final _ncrLocationFocus = FocusNode();
   String _ncrSeverity = 'minor';
+  final List<QaPhoto> _ncrPhotos = [];
+  bool _ncrPhotoBusy = false;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
   }
 
   @override
@@ -226,13 +233,25 @@ class _QaScreenState extends ConsumerState<QaScreen>
                         setSheetState(() => _ncrSeverity = s.first),
                     showSelectedIcon: false,
                   ),
+                  const SizedBox(height: Space.xl),
+                  Text(
+                    'Photos of the defect',
+                    style: Theme.of(sheetContext).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: Space.sm),
+                  QaPhotoPicker(
+                    photos: _ncrPhotos,
+                    busy: _ncrPhotoBusy,
+                    onAdd: (source) => _addNcrPhoto(source, setSheetState),
+                    onRemove: (i) => setSheetState(() => _ncrPhotos.removeAt(i)),
+                  ),
                   const SizedBox(height: Space.xxl),
                   SizedBox(
                     height: Sizes.control,
                     child: FilledButton.icon(
                       icon: const Icon(Icons.warning_amber_rounded),
                       label: const Text('Raise NCR'),
-                      onPressed: () => _submitNcr(sheetContext),
+                      onPressed: _ncrPhotoBusy ? null : () => _submitNcr(sheetContext),
                     ),
                   ),
                 ],
@@ -242,6 +261,23 @@ class _QaScreenState extends ConsumerState<QaScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _addNcrPhoto(ImageSource source, StateSetter setSheetState) async {
+    setSheetState(() => _ncrPhotoBusy = true);
+    try {
+      final room = 4 - _ncrPhotos.where((p) => p.pending != null).length;
+      final photo = await ref.read(qaProvider.notifier).takePhoto(source, offlineRoom: room);
+      if (photo != null) _ncrPhotos.add(photo);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is String ? e : 'The photo could not be added.')),
+        );
+      }
+    } finally {
+      if (mounted) setSheetState(() => _ncrPhotoBusy = false);
+    }
   }
 
   Future<void> _submitNcr(BuildContext sheetContext) async {
@@ -255,7 +291,9 @@ class _QaScreenState extends ConsumerState<QaScreen>
       'location': _ncrLocationController.text.trim(),
       'targetDate':
           DateFormatters.toApiDate(DateTime.now().add(const Duration(days: 7))),
-      'status': 'open',
+      'photos': [for (final p in _ncrPhotos) if (p.url != null) p.url],
+      if (_ncrPhotos.any((p) => p.pending != null))
+        'pendingPhotos': [for (final p in _ncrPhotos) if (p.pending != null) p.pending],
     });
 
     if (!mounted) return;
@@ -263,6 +301,7 @@ class _QaScreenState extends ConsumerState<QaScreen>
       _ncrTitleController.clear();
       _ncrDescController.clear();
       _ncrLocationController.clear();
+      _ncrPhotos.clear();
       if (sheetContext.mounted) Navigator.pop(sheetContext);
       return;
     }
@@ -274,51 +313,6 @@ class _QaScreenState extends ConsumerState<QaScreen>
         ),
       ),
     );
-  }
-
-  Future<void> _showCloseNcrDialog(NcrItem ncr) async {
-    final controller = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-
-    final action = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: Text('Close ${ncr.ncrNo}'),
-        content: Form(
-          key: formKey,
-          child: KiplTextField(
-            controller: controller,
-            label: 'Corrective action completed',
-            hint: 'Describe the correction and the verification performed',
-            maxLines: 4,
-            textCapitalization: TextCapitalization.sentences,
-            // Closing an NCR with no corrective action recorded leaves the
-            // quality file saying a defect was resolved and not how.
-            validator: (v) => (v?.trim().isEmpty ?? true)
-                ? 'Record what was done to correct it'
-                : null,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!(formKey.currentState?.validate() ?? false)) return;
-              Navigator.pop(dialogContext, controller.text.trim());
-            },
-            child: const Text('Close NCR'),
-          ),
-        ],
-      ),
-    );
-
-    controller.dispose();
-    if (action == null || action.isEmpty || !mounted) return;
-    await ref.read(qaProvider.notifier).closeNcr(ncr.id, action);
   }
 
   // ------------------------------------------------------------------ build
@@ -334,6 +328,11 @@ class _QaScreenState extends ConsumerState<QaScreen>
         title: const Text('QA & Site Safety'),
         bottom: TabBar(
           controller: _tabController,
+          // Four tabs and two counts do not fit a 360 dp phone at equal widths.
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          // 12 a side, not 16: all four then fit a 393 dp phone.
+          labelPadding: const EdgeInsets.symmetric(horizontal: Space.md),
           tabs: [
             const Tab(text: 'Inspections'),
             const Tab(text: 'New check'),
@@ -341,6 +340,11 @@ class _QaScreenState extends ConsumerState<QaScreen>
               text: state.ncrs.where((n) => n.isOpen).isEmpty
                   ? 'NCRs'
                   : 'NCRs (${state.ncrs.where((n) => n.isOpen).length})',
+            ),
+            Tab(
+              text: state.cubeStats.due == 0
+                  ? 'Cubes'
+                  : 'Cubes (${state.cubeStats.due})',
             ),
           ],
         ),
@@ -356,6 +360,7 @@ class _QaScreenState extends ConsumerState<QaScreen>
                 _inspectionsTab(state, notifier),
                 _newCheckTab(state, canManage),
                 _ncrTab(state, notifier, canManage),
+                CubeRegister(canManage: canManage),
               ],
             ),
           ),
@@ -406,7 +411,10 @@ class _QaScreenState extends ConsumerState<QaScreen>
               )
             : Padding(
                 padding: const EdgeInsets.only(bottom: Space.sm),
-                child: _InspectionRow(inspection: state.inspections[i - 1]),
+                child: _InspectionRow(
+                  inspection: state.inspections[i - 1],
+                  onTap: () => showInspectionDetail(context, state.inspections[i - 1]),
+                ),
               ),
       ),
     );
@@ -525,6 +533,19 @@ class _QaScreenState extends ConsumerState<QaScreen>
               textCapitalization: TextCapitalization.sentences,
             ),
 
+            const SizedBox(height: Space.lg),
+            Text('Photos', style: theme.textTheme.titleSmall),
+            const SizedBox(height: Space.sm),
+            QaPhotoPicker(
+              photos: [
+                for (final u in state.photoUrls) (url: u, pending: null),
+                for (final p in state.pendingPhotos) (url: null, pending: p),
+              ],
+              enabled: canManage,
+              onAdd: ref.read(qaProvider.notifier).capturePhoto,
+              onRemove: ref.read(qaProvider.notifier).removeInspectionPhoto,
+            ),
+
             const SizedBox(height: Space.xxl),
             SizedBox(
               height: Sizes.control,
@@ -618,8 +639,10 @@ class _QaScreenState extends ConsumerState<QaScreen>
                   child: _NcrRow(
                     ncr: ncr,
                     canManage: canManage,
+                    verifiedByMe: ncr.isVerified &&
+                        ncr.verifiedBy == ref.read(currentUserProvider)?.id,
                     isSubmitting: state.isSubmitting,
-                    onClose: () => _showCloseNcrDialog(ncr),
+                    onOpen: () => showNcrDetail(context, ncr.id),
                   ),
                 );
               },
@@ -889,9 +912,10 @@ class _QuestionTile extends StatelessWidget {
 }
 
 class _InspectionRow extends StatelessWidget {
-  const _InspectionRow({required this.inspection});
+  const _InspectionRow({required this.inspection, this.onTap});
 
   final QaInspectionItem inspection;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -905,6 +929,7 @@ class _InspectionRow extends StatelessWidget {
     };
 
     return EdgeCard(
+      onTap: onTap,
       tone: switch (inspection.overallResult) {
         'passed' => EdgeTone.green,
         'conditional' => EdgeTone.amber,
@@ -975,14 +1000,16 @@ class _NcrRow extends StatelessWidget {
   const _NcrRow({
     required this.ncr,
     required this.canManage,
+    required this.verifiedByMe,
     required this.isSubmitting,
-    required this.onClose,
+    required this.onOpen,
   });
 
   final NcrItem ncr;
   final bool canManage;
+  final bool verifiedByMe;
   final bool isSubmitting;
-  final VoidCallback onClose;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -997,6 +1024,7 @@ class _NcrRow extends StatelessWidget {
 
     // While open, the edge is its severity; once closed, green.
     return EdgeCard(
+      onTap: onOpen,
       tone: !ncr.isOpen
           ? EdgeTone.green
           : switch (ncr.severity) {
@@ -1022,11 +1050,23 @@ class _NcrRow extends StatelessWidget {
               // Open vs closed as the quiet dot, severity as the badge. Two
               // filled pills side by side made neither of them the headline.
               StatusPill(
-                label: ncr.isOpen ? 'Open' : 'Closed',
-                type:
-                    ncr.isOpen ? StatusPillType.error : StatusPillType.success,
+                label: !ncr.isOpen
+                    ? 'Closed'
+                    : ncr.isVerified
+                        ? 'Verified'
+                        : 'Open',
+                type: !ncr.isOpen
+                    ? StatusPillType.success
+                    : ncr.isVerified
+                        ? StatusPillType.info
+                        : StatusPillType.error,
                 emphasis: StatusEmphasis.subtle,
               ),
+              if (ncr.photos.isNotEmpty)
+                Text(
+                  ncr.photos.length == 1 ? '1 photo' : '${ncr.photos.length} photos',
+                  style: theme.textTheme.labelMedium,
+                ),
               StatusPill(
                 label: ncr.severity.toUpperCase(),
                 type: severityTone,
@@ -1060,14 +1100,17 @@ class _NcrRow extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(color: status.success),
             ),
           ],
-          if (canManage && ncr.isOpen) ...[
+          // The next step for this NCR, by name. A major one is verified
+          // first; whoever verified it leaves the close to someone else.
+          if (canManage && ncr.isOpen && !verifiedByMe) ...[
             const SizedBox(height: Space.md),
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton.icon(
-                onPressed: isSubmitting ? null : onClose,
-                icon: const Icon(Icons.task_alt, size: Sizes.iconInline),
-                label: const Text('Record correction'),
+                onPressed: isSubmitting ? null : onOpen,
+                icon: Icon(ncr.needsVerification ? Icons.verified_outlined : Icons.task_alt,
+                    size: Sizes.iconInline),
+                label: Text(ncr.needsVerification ? 'Verify' : 'Record correction'),
                 style: FilledButton.styleFrom(
                   backgroundColor: theme.colorScheme.surfaceContainerHigh,
                   foregroundColor: theme.colorScheme.primary,
