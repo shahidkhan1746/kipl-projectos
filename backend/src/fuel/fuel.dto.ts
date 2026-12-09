@@ -1,6 +1,9 @@
 import { Type } from 'class-transformer'
-import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateIf } from 'class-validator'
+import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator'
 import { FUEL_ENTRY_TYPES, FUEL_TYPES, MACHINE_OWNERSHIP, METER_UNITS, PAYMENT_MODES } from './fuel.entity'
+
+/** A web address the storage service handed back: http(s) only, so a link can never run script. */
+const RECEIPT_URL = /^https?:\/\/[^\s]+$/i
 
 export class FuelRegisterQueryDto {
   @IsUUID() projectId: string
@@ -62,6 +65,14 @@ export class FuelPaymentDto {
   /** The bank's transaction reference or the cheque number. */
   @IsOptional() @IsString() @MaxLength(80) reference?: string | null
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string | null
+  /** The bank's confirmation or the cheque, from POST /fuel/payments/upload. */
+  @IsOptional() @IsString() @MaxLength(1000) @Matches(RECEIPT_URL, { message: 'The receipt must be a file uploaded to the app' }) receiptUrl?: string | null
+}
+
+/** A receipt for a payment already recorded (one recorded before receipts could be uploaded). */
+export class FuelPaymentReceiptDto {
+  @IsUUID() projectId: string
+  @IsString() @MaxLength(1000) @Matches(RECEIPT_URL, { message: 'The receipt must be a file uploaded to the app' }) receiptUrl: string
 }
 
 export class FuelSupplierDto {

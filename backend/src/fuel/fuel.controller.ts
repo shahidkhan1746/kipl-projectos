@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, UseGuards } from '@nestjs/common'
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common'
+import { FileInterceptor } from '@nestjs/platform-express'
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard'
 import { RolesGuard } from '../auth/guards/roles.guard'
 import { Roles } from '../auth/decorators/roles.decorator'
 import { User, UserRole } from '../users/user.entity'
 import { FuelService } from './fuel.service'
-import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
+import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
+import { StorageService } from '../storage/storage.service'
 
 /** The same people who keep the Fleet logbook record fuel; managers correct and void. */
 const RECORD = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PROJECT_MANAGER, UserRole.ENGINEER, UserRole.SUPERVISOR]
@@ -17,7 +19,7 @@ const PAY = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PROJECT_MANAGER, Use
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(...READ)
 export class FuelController {
-  constructor(private readonly service: FuelService) {}
+  constructor(private readonly service: FuelService, private readonly storage: StorageService) {}
 
   @Get() register(@Query() q: FuelRegisterQueryDto, @Request() req: { user: User }) { return this.service.register(q, req.user) }
 
@@ -32,6 +34,15 @@ export class FuelController {
 
   @Post('payments') @Roles(...PAY)
   createPayment(@Body() dto: FuelPaymentDto, @Request() req: { user: User }) { return this.service.createPayment(dto, req.user) }
+
+  /** A payment's receipt, a photo or PDF of the bank's confirmation or the cheque. Returns { url } to send with the payment. */
+  @Post('payments/upload') @Roles(...PAY) @UseInterceptors(FileInterceptor('file'))
+  uploadReceipt(@UploadedFile() file: any) { return this.storage.upload(file, 'fuel-payments') }
+
+  @Post('payments/:id/receipt') @Roles(...PAY)
+  attachReceipt(@Param('id', ParseUUIDPipe) id: string, @Body() dto: FuelPaymentReceiptDto, @Request() req: { user: User }) {
+    return this.service.attachReceipt(id, dto, req.user)
+  }
 
   @Post('payments/:id/void') @Roles(...PAY)
   voidPayment(@Param('id', ParseUUIDPipe) id: string, @Body() dto: FuelVoidDto, @Request() req: { user: User }) { return this.service.voidPayment(id, dto, req.user) }

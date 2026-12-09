@@ -48,6 +48,8 @@ export interface PumpLine {
   id: string; kind: 'payment' | 'lift' | 'purchase'; date: string
   amount: number; estimated: boolean; litres: number | null; rate: number | null
   mode: string | null; reference: string | null; remarks: string | null; recordedByName: string | null
+  /** The paper behind the line: a payment's bank receipt, a purchase's slip photo. */
+  receiptUrl?: string | null
   /** Advance left after this line; negative when the pump is giving credit. */
   balance: number
 }
@@ -111,7 +113,7 @@ export interface FuelEntryWrite {
 }
 export type FuelMachineWrite = Omit<FuelMachine, 'id' | 'assetId'> & { assetId?: string | null }
 export interface SavedFuelEntry { entry: FuelEntry; warnings: { kind: string; message: string }[] }
-export interface FuelPaymentWrite { projectId: string; supplierId?: string | null; date: string; amount: number; mode?: PaymentMode | null; reference?: string | null; remarks?: string | null }
+export interface FuelPaymentWrite { projectId: string; supplierId?: string | null; date: string; amount: number; mode?: PaymentMode | null; reference?: string | null; remarks?: string | null; receiptUrl?: string | null }
 export interface FuelSupplierWrite { projectId: string; name: string; rate?: number | null; isDefault?: boolean; active?: boolean }
 
 export const fuelApi = {
@@ -123,5 +125,8 @@ export const fuelApi = {
   updateMachine: (id: string, data: FuelMachineWrite) => api.put<FuelMachine>(`/api/v1/fuel/machines/${id}`, data),
   createPayment: (data: FuelPaymentWrite) => api.post<{ entry: PumpLine; warnings: { kind: string; message: string }[] }>('/api/v1/fuel/payments', data),
   voidPayment: (id: string, projectId: string, reason: string) => api.post(`/api/v1/fuel/payments/${id}/void`, { projectId, reason }),
+  /** A payment's receipt (photo or PDF); returns the stored file's address to save with the payment. */
+  uploadPaymentReceipt: (file: File) => { const fd = new FormData(); fd.append('file', file); return api.post<{ url: string }>('/api/v1/fuel/payments/upload', fd) },
+  attachPaymentReceipt: (id: string, projectId: string, receiptUrl: string) => api.post<PumpLine>(`/api/v1/fuel/payments/${id}/receipt`, { projectId, receiptUrl }),
   updateSupplier: (id: string, data: FuelSupplierWrite) => api.put<FuelSupplier>(`/api/v1/fuel/suppliers/${id}`, data),
 }

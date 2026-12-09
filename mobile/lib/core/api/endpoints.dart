@@ -29,6 +29,9 @@ class ApiEndpoints {
   // Diesel register: stock, issues to machines, purchases.
   static const String fuel = '/fuel';
   static const String fuelEntries = '/fuel/entries';
+  // Payments to the pump, and their bank receipts (managers and accounts).
+  static const String fuelPayments = '/fuel/payments';
+  static const String fuelPaymentUpload = '/fuel/payments/upload';
 
   // Projects
   static const String projects = '/projects';

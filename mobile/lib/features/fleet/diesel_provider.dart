@@ -578,6 +578,74 @@ class DieselNotifier extends StateNotifier<DieselState> {
     }
   }
 
+  /// A payment to the pump, with its bank receipt if one was picked: the
+  /// receipt goes up first, so a payment is never saved pointing at a file
+  /// that failed. Online only: money is not queued on a phone to be sent later.
+  Future<bool> recordPayment({
+    required String date,
+    required double amount,
+    String? mode,
+    String? reference,
+    String? remarks,
+    String? receiptPath,
+  }) async {
+    if (_projectId == null || _projectId.isEmpty) {
+      state = state.copyWith(error: 'Your project assignment is missing. Contact an administrator.');
+      return false;
+    }
+    state = state.copyWith(isSubmitting: true);
+    try {
+      String? receiptUrl;
+      if (receiptPath != null) {
+        final upload = await _dio.post(ApiEndpoints.fuelPaymentUpload,
+            data: FormData.fromMap({
+              'file': await MultipartFile.fromFile(receiptPath,
+                  filename: 'pump_payment_${DateTime.now().millisecondsSinceEpoch}${_extension(receiptPath)}'),
+            }));
+        receiptUrl = (upload.data as Map?)?['url'] as String?;
+        if (receiptUrl == null) {
+          state = state.copyWith(
+              isSubmitting: false, error: 'The receipt did not upload, so the payment was not saved. Try again.');
+          return false;
+        }
+      }
+      final response = await _dio.post(ApiEndpoints.fuelPayments, data: {
+        'projectId': _projectId,
+        'date': date,
+        'amount': amount,
+        if (mode != null) 'mode': mode,
+        if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+        if (remarks != null && remarks.trim().isNotEmpty) 'remarks': remarks.trim(),
+        if (receiptUrl != null) 'receiptUrl': receiptUrl,
+      });
+      final warnings = [
+        for (final w in ((response.data as Map?)?['warnings'] as List? ?? [])) (w as Map)['message'] as String? ?? '',
+      ].where((w) => w.isNotEmpty).toList();
+      await init();
+      state = state.copyWith(
+        isSubmitting: false,
+        message: warnings.isEmpty ? 'Payment saved to the pump account.' : 'Payment saved. ${warnings.join(' ')}',
+      );
+      return true;
+    } on DioException catch (error) {
+      state = state.copyWith(
+        isSubmitting: false,
+        error: shouldQueueOffline(error)
+            ? 'No connection. Payments are saved online only; try again when there is signal.'
+            : dioErrorMessage(error, 'Could not save the payment.'),
+      );
+      return false;
+    } catch (e) {
+      state = state.copyWith(isSubmitting: false, error: 'Could not save the payment: $e');
+      return false;
+    }
+  }
+
+  static String _extension(String path) {
+    final dot = path.lastIndexOf('.');
+    return dot < 0 || dot < path.lastIndexOf('/') ? '.jpg' : path.substring(dot).toLowerCase();
+  }
+
   /// Saves an issue or a receipt. Queued on the phone when there is no signal.
   Future<bool> submit(Map<String, dynamic> payload) async {
     state = state.copyWith(isSubmitting: true);

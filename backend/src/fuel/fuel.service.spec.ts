@@ -3,6 +3,9 @@ import { FindOperator } from 'typeorm'
 import { FuelService, siteToday } from './fuel.service'
 import { FuelEntry, FuelMachine } from './fuel.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
+import { plainToInstance } from 'class-transformer'
+import { validate } from 'class-validator'
+import { FuelPaymentDto } from './fuel.dto'
 
 /** Enough of a TypeORM repository to run the service against rows in memory. */
 function memoryRepo<T extends { id?: string }>(rows: T[]) {
@@ -262,6 +265,35 @@ describe('FuelService hour meters: the DG in hours and minutes, the rest decimal
 describe('FuelService pump account', () => {
   const receipt = (over: any = {}) => ({ projectId: PROJECT, entryType: 'receipt', date: '2026-11-25', litres: 600, ...over } as any)
   const payment = (over: any = {}) => ({ projectId: PROJECT, date: '2026-11-25', amount: 500000, mode: 'NEFT', reference: '814629437', ...over } as any)
+
+  it('keeps the bank receipt with a payment, and shows it on the pump ledger', async () => {
+    const { service } = setup({ pump: true })
+    const url = 'https://res.cloudinary.com/kipl/image/upload/fuel-payments/neft-815394703.webp'
+    const { entry } = await service.createPayment(payment({ date: '2026-12-09', amount: 1000000, reference: '815394703', receiptUrl: url }), user)
+    expect(entry).toMatchObject({ amount: 1000000, reference: '815394703', receiptUrl: url })
+    const reg = await service.register({ projectId: PROJECT, from: '2026-12-01', to: '2026-12-09' } as any, user)
+    expect(reg.pump!.lines.find(l => l.id === entry.id)).toMatchObject({ kind: 'payment', receiptUrl: url })
+  })
+
+  it('attaches a receipt to a payment recorded without one, but not to a voided payment or a lift', async () => {
+    const { service, payments } = setup({ pump: true })
+    const { entry } = await service.createPayment(payment(), user)
+    expect(entry.receiptUrl ?? null).toBeNull()
+    const url = 'https://storage.example.com/fuel-payments/814629437.pdf'
+    expect(await service.attachReceipt(entry.id, { projectId: PROJECT, receiptUrl: url }, user)).toMatchObject({ id: entry.id, receiptUrl: url })
+    await service.voidPayment(entry.id, { projectId: PROJECT, reason: 'Entered twice' } as any, user)
+    await expect(service.attachReceipt(entry.id, { projectId: PROJECT, receiptUrl: url }, user)).rejects.toThrow('voided')
+    payments.rows.push({ id: 'lift1', projectId: PROJECT, supplierId: 'hfs', entryType: 'lift', date: '2026-11-04', amount: 19284, voidedAt: null })
+    await expect(service.attachReceipt('lift1', { projectId: PROJECT, receiptUrl: url }, user)).rejects.toThrow('Payment not found')
+  })
+
+  it('takes only a web address as a receipt, so a link can never run script', async () => {
+    const errors = async (receiptUrl: string) =>
+      (await validate(plainToInstance(FuelPaymentDto, { projectId: PROJECT, date: '2026-12-09', amount: 1000, receiptUrl }))).map(e => e.property)
+    expect(await errors('javascript:alert(1)')).toContain('receiptUrl')
+    expect(await errors('data:text/html;base64,PHNjcmlwdD4=')).toContain('receiptUrl')
+    expect(await errors('https://res.cloudinary.com/kipl/raw/upload/fuel-payments/a.pdf')).not.toContain('receiptUrl')
+  })
 
   it('takes a purchase with no supplier from the default pump, at its current price', async () => {
     const { service } = setup({ pump: true })

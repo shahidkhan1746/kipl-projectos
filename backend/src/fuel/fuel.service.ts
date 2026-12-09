@@ -5,7 +5,7 @@ import { ProjectsService } from '../projects/projects.service'
 import { User } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
-import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
+import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
 import { GENERATOR, MachineInput, matchLogbookName, meterText, normaliseName, readsMinutes, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
 
@@ -277,7 +277,7 @@ export class FuelService {
     const saved = await this.supplierEntries.save(this.supplierEntries.create({
       projectId: dto.projectId, supplierId: supplier.id, entryType: 'payment', date, amount,
       litres: null, rate: null, mode: dto.mode ?? null, reference, remarks: text(dto.remarks),
-      recordedById: user.id, recordedByName: user.name ?? null,
+      receiptUrl: text(dto.receiptUrl), recordedById: user.id, recordedByName: user.name ?? null,
     }))
     const warnings: { kind: 'possible_duplicate'; message: string }[] = []
     const same = earlier.find(e => (reference && normaliseName(e.reference) === normaliseName(reference)) || (e.date === date && Number(e.amount) === amount))
@@ -285,6 +285,16 @@ export class FuelService {
       warnings.push({ kind: 'possible_duplicate', message: `A payment of ${rupees(Number(same.amount))} on ${same.date}${same.reference ? ` (ref ${same.reference})` : ''} is already recorded. If it is the same payment, void one of them.` })
     }
     return { entry: serialisePayment(saved), warnings }
+  }
+
+  /** Attach (or replace) the receipt of a payment already recorded. */
+  async attachReceipt(id: string, dto: FuelPaymentReceiptDto, user: User) {
+    await this.authorize(dto.projectId, user)
+    const existing = await this.supplierEntries.findOne({ where: { id, projectId: dto.projectId, entryType: 'payment' } })
+    if (!existing) throw new NotFoundException('Payment not found')
+    if (existing.voidedAt) throw new BadRequestException('This payment is voided')
+    existing.receiptUrl = dto.receiptUrl.trim()
+    return serialisePayment(await this.supplierEntries.save(existing))
   }
 
   async voidPayment(id: string, dto: FuelVoidDto, user: User) {
