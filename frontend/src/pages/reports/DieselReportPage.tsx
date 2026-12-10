@@ -143,6 +143,10 @@ export default function DieselReportPage() {
     queryKey: ['diesel-report', activeProjectId, month],
     queryFn: () => fuelApi.report(activeProjectId!, month).then(r => r.data),
     enabled: !!activeProjectId,
+    // Fetched fresh each time it is opened: an entry corrected on the
+    // register a moment ago must be in the PDF.
+    staleTime: 0,
+    refetchOnMount: 'always',
   })
   const r = report.data
 
@@ -180,8 +184,10 @@ export default function DieselReportPage() {
   // Totals compare with the same days of last month while this one runs.
   const vs = comparedWith(r)
   const span = `${dayMonth(r.from)} – ${dayMonth(r.to)} ${r.to.slice(0, 4)}`
-  const issuedValue = r.machines.reduce((s, m) => s + (m.cost ?? 0), 0)
-  const hasDaily = r.daily.some(d => d.issued > 0 || d.received > 0)
+  // Null when any machine's cost is unknown: a partial sum would read as the whole.
+  const issuedValue = r.machines.some(m => m.cost == null) ? null : r.machines.reduce((s, m) => s + (m.cost ?? 0), 0)
+  // A month of stock checks alone still moves the stock line.
+  const hasDaily = r.daily.some(d => d.issued > 0 || d.received > 0) || t.adjusted !== 0
   const hasTrend = r.trend.some(x => x.receivedAmount > 0)
   const pump = r.pump
 

@@ -93,4 +93,11 @@ describe('findings', () => {
     expect(f).toContain('₹2,47,852 spent on 2,600 L, the same as October\'s ₹2,47,852.')
     expect(f).toContain('380 L issued, worth ₹36,154 at average cost, the same as October.')
   })
+
+  it('does not total a deduction it cannot value', () => {
+    const f = findings(report({
+      recoverable: { firms: [{ ownerName: 'Bhat Transport', litres: 100, cost: null, machines: ['TIP-1'] }], staff: [], firmsTotal: null, staffTotal: 0 },
+    }))
+    expect(f.map(x => x.text)).toContain('100 L (value not known until every purchase has a price) went into hired machines from Bhat Transport. Deduct it from their bills.')
+  })
 })

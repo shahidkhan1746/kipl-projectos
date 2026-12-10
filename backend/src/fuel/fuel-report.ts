@@ -185,10 +185,19 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
 
   // Day by day, diesel: what came in, what went out, and the stock that night.
   const diesel = rows.filter(r => r.entry.fuelType === 'diesel')
+  // One pass to group the month's rows by day, not a scan of the whole
+  // ledger for each day of it.
+  const byDay = new Map<string, LedgerRow<ReportEntry>[]>()
+  for (const r of diesel) {
+    if (r.entry.date < from || r.entry.date > to) continue
+    const list = byDay.get(r.entry.date) ?? []
+    list.push(r)
+    byDay.set(r.entry.date, list)
+  }
   const daily: MonthlyReport['daily'] = []
   let balance = summary.stock.diesel.opening
   for (let d = from; d <= to; d = nextDay(d)) {
-    const today_ = diesel.filter(r => r.entry.date === d)
+    const today_ = byDay.get(d) ?? []
     const received = round(today_.filter(r => r.entry.entryType === 'receipt').reduce((s, r) => s + r.change, 0))
     // Subtracted from 0, not negated: a day with no issues reads 0, not -0.
     const issued = round(today_.filter(r => r.entry.entryType === 'issue').reduce((s, r) => s - r.change, 0))
@@ -202,7 +211,9 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
       const litres = Number(r.entry.litres)
       const amount = r.entry.amount != null ? Number(r.entry.amount) : r.entry.rate != null ? round(Number(r.entry.rate) * litres) : null
       const rate = r.entry.rate != null ? Number(r.entry.rate) : amount !== null && litres > 0 ? round(amount / litres) : null
-      const supplier = (r.entry.supplierId && input.supplierNames?.get(r.entry.supplierId)) || r.entry.supplier || null
+      // The name written on the purchase, as billed; the supplier's current
+      // name only when none was kept.
+      const supplier = r.entry.supplier?.trim() || (r.entry.supplierId && input.supplierNames?.get(r.entry.supplierId)) || null
       return { id: r.entry.id, date: r.entry.date, litres, rate, amount, billNo: r.entry.billNo ?? null, supplier }
     })
 
@@ -218,16 +229,20 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
       }
     : null
 
-  const issuedValue = summary.totals.diesel.issuedCost + summary.totals.petrol.issuedCost
+  // A diesel report: petrol machines, their costs and any petrol given to
+  // hire firms or staff stay out of every figure below (petrol has its own
+  // line under stock movement).
+  const dieselUse = summary.machines.filter(u => u.fuelType === 'diesel')
+  const issuedValue = summary.totals.diesel.issuedCost
   const prevById = new Map(previousSummary.machines.map(u => [u.machineId, u]))
-  const machineCosts: MachineCost[] = summary.machines
+  const machineCosts: MachineCost[] = dieselUse
     .filter(u => u.litres > 0 && u.ownership !== 'staff')
     .map(u => {
       const rate = rateOf(u)
       const previousRate = rateOf(prevById.get(u.machineId))
       // L/hr: more is worse. km/L: less is.
-      const worseBy = rate !== null && previousRate !== null && previousRate > 0
-        ? round(u.meterUnit === 'km' ? (previousRate - rate) / previousRate : (rate - previousRate) / previousRate, 3)
+      const worse = rate !== null && previousRate !== null && previousRate > 0
+        ? (u.meterUnit === 'km' ? (previousRate - rate) / previousRate : (rate - previousRate) / previousRate)
         : null
       const perLitre = u.cost !== null && u.litres > 0 ? u.cost / u.litres : null
       const costPerUnit = perLitre === null || rate === null || rate <= 0
@@ -245,20 +260,45 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
         rate,
         unit: u.meterUnit === 'km' ? 'km/L' as const : 'L/hr' as const,
         previousRate,
-        worseBy,
+        worseBy: worse === null ? null : round(worse, 3),
         costPerUnit,
         use: u.logbookUse,
-        flag: worseBy !== null && worseBy > WORSE_THAN_USUAL ? 'worse_than_usual' as const : null,
+        // 15% or more, judged before rounding: exactly 15% is flagged.
+        flag: worse !== null && worse >= WORSE_THAN_USUAL - 1e-9 ? 'worse_than_usual' as const : null,
       }
     })
     .sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || b.litres - a.litres)
 
   const sum = (costs: (number | null)[]) => (costs.some(c => c === null) ? null : round(costs.reduce<number>((s, c) => s + (c ?? 0), 0)))
+  // Grouped as the register's summary does, from diesel alone.
+  const firmMap = new Map<string, FuelSummary['hiredOwners'][number]>()
+  const staffMap = new Map<string, FuelSummary['staff'][number]>()
+  for (const u of dieselUse) {
+    if (!u.litres) continue
+    if (u.ownership === 'hired') {
+      const key = u.ownerName?.trim() || 'Hire firm not named'
+      const o = firmMap.get(key) ?? { ownerName: key, litres: 0, cost: 0, machines: [] }
+      o.litres = round(o.litres + u.litres)
+      o.cost = o.cost === null || u.cost === null ? null : round(o.cost + u.cost)
+      o.machines.push(u.name)
+      firmMap.set(key, o)
+    } else if (u.ownership === 'staff') {
+      const key = u.ownerName?.trim() || u.operator?.trim() || 'Staff member not named'
+      const p = staffMap.get(key) ?? { person: key, litres: 0, fills: 0, cost: 0, vehicles: [] }
+      p.litres = round(p.litres + u.litres)
+      p.fills += u.fills
+      p.cost = p.cost === null || u.cost === null ? null : round(p.cost + u.cost)
+      p.vehicles.push(u.name)
+      staffMap.set(key, p)
+    }
+  }
+  const firms = [...firmMap.values()]
+  const staff = [...staffMap.values()]
   const recoverable = {
-    firms: summary.hiredOwners,
-    staff: summary.staff,
-    firmsTotal: sum(summary.hiredOwners.map(f => f.cost)),
-    staffTotal: sum(summary.staff.map(s => s.cost)),
+    firms,
+    staff,
+    firmsTotal: sum(firms.map(f => f.cost)),
+    staffTotal: sum(staff.map(x => x.cost)),
   }
 
   let pump: PumpMonth | null = null

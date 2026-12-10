@@ -86,9 +86,11 @@ export function findings(r: MonthlyReport): Finding[] {
 
   const firms = r.recoverable.firms.filter(f => f.litres > 0)
   if (firms.length) {
-    const value = firms.reduce((s, f) => s + (f.cost ?? 0), 0)
+    // An unpriced cost is unknown, not nothing: no total that would understate it.
+    const value = firms.some(f => f.cost == null) ? null : firms.reduce((s, f) => s + (f.cost ?? 0), 0)
     const names = firms.map(f => f.ownerName).join(', ')
-    out.push({ tone: 'warn', text: `${litres(firms.reduce((s, f) => s + f.litres, 0))} (${rupees(value)}) went into hired machines from ${names}. Deduct it from their bills.` })
+    const worth = value == null ? 'value not known until every purchase has a price' : rupees(value)
+    out.push({ tone: 'warn', text: `${litres(firms.reduce((s, f) => s + f.litres, 0))} (${worth}) went into hired machines from ${names}. Deduct it from their bills.` })
   }
 
   if (t.receivedAmount > 0 || prev.receivedAmount > 0) {

@@ -77,7 +77,14 @@ describe('monthlyReport', () => {
     expect(r.to).toBe('2026-12-09')
     expect(r.inProgress).toBe(true)
     expect(r.daily).toHaveLength(9)
-    expect(r.pump?.daysCovered).toBe(pump.daysCovered)
+    // The November pump account ended overdrawn, so it covers no days; a
+    // funded one carries its cover into the month in progress.
+    const funded = { ...pump, balance: 48210, balanceLitres: 500, daysCovered: 10 }
+    const live = monthlyReport({ month: '2026-12', today: '2026-12-09', entries, machines, logbookUse: new Map(), previousLogbookUse: new Map(), pump: funded })
+    expect(live.pump?.daysCovered).toBe(10)
+    expect(live.pump?.balanceLitres).toBe(500)
+    // A finished month says nothing about today's cover.
+    expect(monthlyReport({ month: '2026-11', today: '2026-12-09', entries, machines, logbookUse: new Map(), previousLogbookUse: new Map(), pump: funded }).pump?.daysCovered).toBeNull()
     // Nine days of December against the same nine days of November, not all thirty.
     expect(r.previousTo).toBe('2026-11-09')
     // By the 9th: EX-01's 120 L on the 2nd and the tipper's 50 L on the 5th.
@@ -119,9 +126,16 @@ describe('monthlyReport', () => {
     expect(tip.costPerUnit).toBeCloseTo(tip.cost! / tip.litres / 4, 2)
     // A staff car's allowance is not machine work.
     expect(r.machines.find(m => m.name === 'Swift')).toBeUndefined()
-    // Costliest first, shares of the month's issued value.
+    // Costliest first, each with its share of the month's diesel value; the
+    // staff car's allowance is the rest.
     expect(r.machines[0].name).toBe('EX-01')
-    expect(r.machines.reduce((s, m) => s + (m.share ?? 0), 0)).toBeLessThan(1)
+    const value = r.summary.totals.diesel.issuedCost
+    for (const m of r.machines) {
+      expect(m.share).toBeGreaterThan(0)
+      expect(m.share).toBeCloseTo(m.cost! / value, 4)
+    }
+    const car = r.recoverable.staff[0].cost!
+    expect(r.machines.reduce((s, m) => s + m.cost!, 0) + car).toBeCloseTo(value, 1)
   })
 
   it('reads km/L the right way round: fewer km per litre is worse', () => {
@@ -168,5 +182,48 @@ describe('monthlyReport', () => {
     expect(r.trend[0]).toMatchObject({ received: 0, averageRate: null })
     expect(r.previous).toEqual(r.trend[4])
     expect(r.previousTo).toBe('2026-10-31')
+  })
+
+  it('flags a machine exactly 15% worse, as the report says it will', () => {
+    // November: 12 L/hr. December: 138 L burnt over 10 h = 13.8 L/hr, 15% more.
+    const fifteen: ReportEntry[] = [
+      ...entries,
+      issue('2026-12-02', 'ex', 138, 1050),
+      issue('2026-12-08', 'ex', 100, 1060),
+    ]
+    const r = monthlyReport({
+      month: '2026-12', today: '2026-12-09', entries: fifteen, machines,
+      logbookUse: new Map(), previousLogbookUse: new Map(), pump: null,
+    })
+    const ex = r.machines.find(m => m.name === 'EX-01')!
+    expect([ex.rate, ex.previousRate, ex.worseBy, ex.flag]).toEqual([13.8, 12, 0.15, 'worse_than_usual'])
+  })
+
+  it('keeps petrol out of the diesel machine, share and recovery figures', () => {
+    const withPetrol: MachineInput[] = [
+      ...machines,
+      { id: 'van', name: 'Bolero JK01P0001', ownership: 'hired', ownerName: 'Bhat Transport', fuelType: 'petrol', meterUnit: 'km' },
+    ]
+    const petrol: ReportEntry[] = [
+      ...entries,
+      { id: 'pr1', entryType: 'receipt', fuelType: 'petrol', date: '2026-11-03', litres: 100, rate: 105, createdAt: '2026-11-03T08:00:00Z' },
+      { id: 'pi1', entryType: 'issue', fuelType: 'petrol', date: '2026-11-04', litres: 40, machineId: 'van', createdAt: '2026-11-04T10:00:00Z' },
+    ]
+    const r = monthlyReport({ month: '2026-11', today: '2026-12-09', entries: petrol, machines: withPetrol, logbookUse: new Map(), previousLogbookUse: new Map(), pump: null })
+    expect(r.machines.find(m => m.name.startsWith('Bolero'))).toBeUndefined()
+    // Bhat Transport's 40 L of petrol is not diesel to deduct.
+    expect(r.recoverable.firms.map(f => [f.ownerName, f.litres])).toEqual([['Bhat Transport', 100]])
+    const value = r.summary.totals.diesel.issuedCost
+    expect(r.machines.reduce((s, m) => s + (m.share ?? 0), 0)).toBeLessThanOrEqual(1)
+    expect(r.machines[0].share).toBeCloseTo(r.machines[0].cost! / value, 4)
+  })
+
+  it('shows a purchase under the supplier name it was billed under', () => {
+    const named: ReportEntry[] = entries.map(e => (e.billNo === '5101' ? { ...e, supplier: 'HFS Hazratbal' } : e))
+    const r = monthlyReport({
+      month: '2026-11', today: '2026-12-09', entries: named, machines, logbookUse: new Map(), previousLogbookUse: new Map(), pump: null,
+      supplierNames: new Map([['hfs', 'Hazratbal Filling Station (renamed)']]),
+    })
+    expect(r.purchases.map(p => p.supplier)).toEqual(['HFS Hazratbal', 'Hazratbal Filling Station (renamed)'])
   })
 })
