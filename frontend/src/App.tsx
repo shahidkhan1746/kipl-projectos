@@ -32,6 +32,8 @@ const EpcPage = React.lazy(() => import('@/pages/epc/EpcPage'))
 const ReportsPage = React.lazy(() => import('@/pages/reports/ReportsPage'))
 const MprReportPage = React.lazy(() => import('@/pages/reports/MprReportPage'))
 const DieselReportPage = React.lazy(() => import('@/pages/reports/DieselReportPage'))
+const VscReportPage = React.lazy(() => import('@/pages/reports/VscReportPage'))
+const VscPage = React.lazy(() => import('@/pages/vsc/VscPage'))
 const UserDetailPage = React.lazy(() => import('@/pages/settings/UserDetailPage'))
 const SystemSettingsPage = React.lazy(() => import('@/pages/settings/SystemSettingsPage'))
 const AiSettingsPage = React.lazy(() => import('@/pages/settings/AiSettingsPage'))
@@ -298,6 +300,7 @@ export default function App() {
             <Route path='/id/:code' element={<IdVerificationPage />} />
             {/* Outside the app frame, so the printed PDF is the report and nothing else. */}
             <Route path='/reports/diesel' element={<SessionHydrator><Guard><RoleGuard path="/fleet"><DieselReportPage /></RoleGuard></Guard></SessionHydrator>} />
+            <Route path='/reports/vsc' element={<SessionHydrator><Guard><RoleGuard path="/vsc"><VscReportPage /></RoleGuard></Guard></SessionHydrator>} />
             <Route element={<SessionHydrator><Guard><AppLayout /></Guard></SessionHydrator>}>
               <Route path='dashboard'           element={<RoleGuard path="/dashboard"><DashboardPage /></RoleGuard>} />
               <Route path='liaison'             element={<RoleGuard path="/liaison"><LiaisonPage /></RoleGuard>} />
@@ -319,6 +322,7 @@ export default function App() {
               <Route path='qa'                  element={<RoleGuard path="/qa"><QaPage /></RoleGuard>} />
               <Route path='jha'                 element={<RoleGuard path="/jha"><JHAPage /></RoleGuard>} />
               <Route path='fleet'                element={<RoleGuard path="/fleet"><FleetPage /></RoleGuard>} />
+              <Route path='vsc'                  element={<RoleGuard path="/vsc"><VscPage /></RoleGuard>} />
               <Route path='assets' element={<RoleGuard path="/assets"><AssetsPage /></RoleGuard>} />
               <Route path='compliance'          element={<RoleGuard path="/compliance"><CompliancePage /></RoleGuard>} />
               <Route path='procurement'         element={<RoleGuard path="/procurement"><ProcurementPage /></RoleGuard>} />

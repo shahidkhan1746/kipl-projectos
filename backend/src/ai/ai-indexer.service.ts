@@ -8,6 +8,7 @@ import { EmbeddingProfileService } from './services/embedding-profile.service'
 import { VectorCorpusService, ChunkInsertItem } from './services/vector-corpus.service'
 import { StorageService } from '../storage/storage.service'
 import { RagSanitizer } from './utils/rag-sanitizer.util'
+import { loadVscDocs, VSC_KNOWLEDGE_TYPES } from '../vsc/vsc-knowledge-loader'
 
 // Parsers load on first use, not at boot: between them they cost ~5 s of CPU
 // on every free-tier wake, and only document indexing ever needs them.
@@ -778,6 +779,19 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       this.logger.error('Failed full knowledge sync:', err)
     }
 
+    // 23. Ground improvement (VSC): the work, each daily report, load test and
+    // incident. On its own so a failure here never stops the rest of the sync.
+    try {
+      const vscDocs = await loadVscDocs(this.dataSource, { projectId })
+      for (const d of vscDocs) {
+        await this.indexText(d.text, { projectId: d.projectId, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+        totalSources++
+      }
+      if (vscDocs.length > 0) details.push(`Indexed ${vscDocs.length} VSC ground improvement records (work, daily reports, load tests, incidents)`)
+    } catch (err) {
+      this.logger.error('Failed to index the VSC register:', err)
+    }
+
     return { indexedSources: totalSources, details }
   }
 
@@ -806,6 +820,7 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       qa_inspection: 'qa', employee: 'emp', vendor: 'vendor', wbs_task: 'wbs',
       fleet_log: 'fleet', om_log: 'om_log', om_event: 'om_event', om_pm_task: 'om_pm',
       boq_item: 'boq', task: 'task', ncr: 'ncr',
+      vsc_work: 'vsc_work', vsc_daily: 'vsc_daily', vsc_test: 'vsc_test', vsc_event: 'vsc_event',
     }
     return prefix[type] ? `${prefix[type]}_${id}` : null
   }
@@ -814,6 +829,13 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
   async indexOne(type: string, id: string, projectIdHint?: string): Promise<number> {
     if (!id) return 0
     if (type === 'attendance') return this.indexAttendanceForRow(id, projectIdHint)
+    if ((VSC_KNOWLEDGE_TYPES as readonly string[]).includes(type)) {
+      let written = 0
+      for (const d of await loadVscDocs(this.dataSource, { type, id })) {
+        written += await this.indexText(d.text, { projectId: d.projectId ?? projectIdHint, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+      }
+      return written
+    }
 
     const one = async (sql: string) => (await this.dataSource.query(sql, [id]))[0]
     let text = '', sourceName = '', projectId = projectIdHint
