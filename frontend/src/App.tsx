@@ -31,6 +31,7 @@ const TasksPage = React.lazy(() => import('@/pages/tasks/TasksPage'))
 const EpcPage = React.lazy(() => import('@/pages/epc/EpcPage'))
 const ReportsPage = React.lazy(() => import('@/pages/reports/ReportsPage'))
 const MprReportPage = React.lazy(() => import('@/pages/reports/MprReportPage'))
+const DieselReportPage = React.lazy(() => import('@/pages/reports/DieselReportPage'))
 const UserDetailPage = React.lazy(() => import('@/pages/settings/UserDetailPage'))
 const SystemSettingsPage = React.lazy(() => import('@/pages/settings/SystemSettingsPage'))
 const AiSettingsPage = React.lazy(() => import('@/pages/settings/AiSettingsPage'))
@@ -295,6 +296,8 @@ export default function App() {
             <Route path='/verify/id/:code' element={<IdVerificationPage />} />
             <Route path='/verify/id' element={<IdVerificationPage />} />
             <Route path='/id/:code' element={<IdVerificationPage />} />
+            {/* Outside the app frame, so the printed PDF is the report and nothing else. */}
+            <Route path='/reports/diesel' element={<SessionHydrator><Guard><RoleGuard path="/fleet"><DieselReportPage /></RoleGuard></Guard></SessionHydrator>} />
             <Route element={<SessionHydrator><Guard><AppLayout /></Guard></SessionHydrator>}>
               <Route path='dashboard'           element={<RoleGuard path="/dashboard"><DashboardPage /></RoleGuard>} />
               <Route path='liaison'             element={<RoleGuard path="/liaison"><LiaisonPage /></RoleGuard>} />

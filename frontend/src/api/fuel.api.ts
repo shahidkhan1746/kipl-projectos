@@ -116,8 +116,50 @@ export interface SavedFuelEntry { entry: FuelEntry; warnings: { kind: string; me
 export interface FuelPaymentWrite { projectId: string; supplierId?: string | null; date: string; amount: number; mode?: PaymentMode | null; reference?: string | null; remarks?: string | null; receiptUrl?: string | null; requestKey?: string | null }
 export interface FuelSupplierWrite { projectId: string; name: string; rate?: number | null; isDefault?: boolean; active?: boolean }
 
+/** One month of the register as a report: backend/src/fuel/fuel-report.ts. */
+export interface MonthTotals {
+  month: string; received: number; receivedAmount: number; issued: number; issuedCost: number
+  /** Rupees per litre paid that month, weighted by litres. */
+  averageRate: number | null
+}
+
+export interface ReportMachine {
+  machineId: string; name: string; ownership: Ownership; ownerName: string | null; meterUnit: MeterUnit
+  litres: number; cost: number | null
+  /** Share of the month's issued value, 0 to 1. */
+  share: number | null
+  /** L/hr for plant, km/L for vehicles. */
+  rate: number | null; unit: 'L/hr' | 'km/L'; previousRate: number | null
+  /** Positive is worse than last month: more L/hr, or fewer km/L. */
+  worseBy: number | null
+  /** Rupees per hour worked or per km driven. */
+  costPerUnit: number | null
+  use: number | null
+  flag: 'worse_than_usual' | null
+}
+
+export interface MonthlyReport {
+  month: string; from: string; to: string; previousMonth: string; inProgress: boolean; generatedOn: string
+  summary: FuelSummary
+  /** Last month; for a month in progress, only its same days (1 to previousTo). */
+  previous: MonthTotals
+  previousTo: string
+  trend: MonthTotals[]
+  daily: { date: string; received: number; issued: number; balance: number }[]
+  purchases: { id: string; date: string; litres: number; rate: number | null; amount: number | null; billNo: string | null; supplier: string | null }[]
+  rates: { average: number; min: number; max: number; first: number; last: number } | null
+  machines: ReportMachine[]
+  /** firmsTotal: to deduct from hire bills. staffTotal: allowances, not recovered. */
+  recoverable: { firms: FuelSummary['hiredOwners']; staff: FuelSummary['staff']; firmsTotal: number | null; staffTotal: number | null }
+  pump: {
+    supplier: string; opening: number; paid: number; payments: number; taken: number; litresTaken: number; closing: number
+    lines: PumpLine[]; daysCovered: number | null; balanceLitres: number | null
+  } | null
+}
+
 export const fuelApi = {
   register: (projectId: string, from: string, to: string) => api.get<FuelRegister>('/api/v1/fuel', { params: { projectId, from, to } }),
+  report: (projectId: string, month: string) => api.get<MonthlyReport>('/api/v1/fuel/report', { params: { projectId, month } }),
   create: (data: FuelEntryWrite) => api.post<SavedFuelEntry>('/api/v1/fuel/entries', data),
   update: (id: string, data: FuelEntryWrite) => api.put<SavedFuelEntry>(`/api/v1/fuel/entries/${id}`, data),
   void: (id: string, projectId: string, reason: string) => api.post<FuelEntry>(`/api/v1/fuel/entries/${id}/void`, { projectId, reason }),

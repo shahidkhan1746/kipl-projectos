@@ -6,7 +6,7 @@ import {
   SquaresFour, FileText, Envelope, Users, MapPin, Truck,
   Buildings, SignOut, CheckSquare, BookOpen,
   GitBranch, Kanban, Package, CurrencyInr,
-  ClipboardText, UserCircle, ChartBar, FilePdf, Gear, Drop, Sparkle, ShoppingCart,
+  ClipboardText, UserCircle, ChartBar, FilePdf, Gear, Drop, Sparkle, ShoppingCart, GasPump,
 } from '@phosphor-icons/react'
 import { useAuthStore } from '@/store/auth.store'
 import { authApi } from '@/api/auth.api'
@@ -40,6 +40,7 @@ export const ALL_LINKS = [
   { section:'FINANCE',   label:'Invoices',      path:'/accounting/invoices', icon:CurrencyInr,  roles:['super_admin','admin','project_manager','accounts','accountant'] },
   { section:'REPORTS',   label:'PDF Reports',   path:'/reports',            icon:FilePdf,      roles:['super_admin','admin','project_manager','hr_officer','liaison_officer','accounts','accountant'] },
   { section:'REPORTS',   label:'Monthly Report (MPR)', path:'/reports/mpr', icon:FileText,     roles:['super_admin','admin','project_manager','hr_officer','liaison_officer','accounts','accountant','engineer','supervisor','qa_engineer'] },
+  { section:'REPORTS',   label:'Diesel Report', path:'/reports/diesel', icon:GasPump, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant'] },
   { section:'PUBLIC SITE', label:'Project Updates', path:'/updates',         icon:ImagesSquare, roles:['super_admin','admin','project_manager','engineer','liaison_officer','supervisor','qa_engineer'] },
   { section:'SETTINGS', label:'Integrations & Settings', path:'/settings', icon:Gear, roles:['super_admin','admin'] },
 ]

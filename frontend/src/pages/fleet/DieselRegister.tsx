@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, Bank, ChartLineUp, DownloadSimple, Drop, FilePdf, GasPump, Gauge, Handshake, ListBullets, PencilSimple, Plus, Receipt, Scales, ShoppingCart, Truck, User, Warning, X } from '@phosphor-icons/react'
 import { Modal } from '@/components/ui/Modal'
@@ -35,6 +36,7 @@ function issuedCostText(reg: FuelRegister) {
 
 export function DieselRegister({ projectId, role, userName }: { projectId: string; role: string; userName: string }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const today = localToday()
   const [month, setMonth] = useState(today.slice(0, 7))
   const { from, to } = monthRange(month, today)
@@ -82,6 +84,7 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
           <button onClick={() => setForm({ kind: 'adjustment' })}><Scales size={16} />Stock check</button>
         </>}
         {canManage && <button onClick={() => setMachinesOpen(true)}><Truck size={16} />Machines</button>}
+        <button onClick={() => navigate(`/reports/diesel?month=${month}`)}><ChartLineUp size={16} />Monthly report</button>
         <button onClick={() => download('pdf')} disabled={!reg}><FilePdf size={16} />PDF</button>
         <button onClick={() => download('csv')} disabled={!reg}><DownloadSimple size={16} />Excel</button>
       </div>
