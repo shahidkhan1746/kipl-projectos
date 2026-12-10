@@ -12,6 +12,12 @@ export class FuelRegisterQueryDto {
   @IsOptional() @IsDateString() to?: string
 }
 
+export class FuelReportQueryDto {
+  @IsUUID() projectId: string
+  /** The month, as YYYY-MM. */
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' }) month: string
+}
+
 export class FuelEntryDto {
   @IsUUID() projectId: string
   @IsIn(FUEL_ENTRY_TYPES) entryType: (typeof FUEL_ENTRY_TYPES)[number]

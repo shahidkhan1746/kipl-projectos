@@ -5,9 +5,10 @@ import { ProjectsService } from '../projects/projects.service'
 import { User } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
-import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
+import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelReportQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
 import { GENERATOR, MachineInput, matchLogbookName, meterText, normaliseName, readsMinutes, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
+import { monthBounds, monthlyReport, shiftMonth } from './fuel-report'
 
 /** Today on site. The server runs in UTC; a fill at 2 a.m. in Srinagar belongs to that day. */
 export const siteToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now)
@@ -87,6 +88,45 @@ export class FuelService {
       summary,
       voided: voided.map(serialise),
     }
+  }
+
+  // ─── The monthly report ───────────────────────────────────────────────────
+
+  /** One month of the register as a report: see fuel-report.ts. */
+  async report(q: FuelReportQueryDto, user: User) {
+    await this.authorize(q.projectId, user)
+    const today = siteToday()
+    if (`${q.month}-01` > today) throw new BadRequestException('That month has not started yet')
+    const { from, to } = monthBounds(q.month)
+    const prev = monthBounds(shiftMonth(q.month, -1))
+    const [machines, all, suppliers, supplierEntries] = await Promise.all([
+      this.machines.find({ where: { projectId: q.projectId }, order: { active: 'DESC', name: 'ASC' } }),
+      this.entries.find({ where: { projectId: q.projectId, voidedAt: IsNull() } }),
+      this.suppliers.find({ where: { projectId: q.projectId }, order: { isDefault: 'DESC', name: 'ASC' } }),
+      this.supplierEntries.find({ where: { projectId: q.projectId, voidedAt: IsNull() } }),
+    ])
+    const [use, previousUse] = await Promise.all([
+      this.logbookUse(q.projectId, from, to < today ? to : today, machines),
+      this.logbookUse(q.projectId, prev.from, prev.to, machines),
+    ])
+    const inputs = machines.map(machineInput)
+    const entries = all.map(serialise)
+    const main = suppliers.find(x => x.isDefault && x.active) ?? null
+    // Days of cover need the recent rate of issue, which the register's own summary gives.
+    const recent = summarise(runLedger(entries, inputs), inputs, today, today, new Map(), today)
+    const pump = main
+      ? pumpAccount(
+          { id: main.id, name: main.name, rate: n(main.rate) },
+          supplierEntries.filter(e => e.supplierId === main.id).map(serialisePayment),
+          all.filter(e => e.entryType === 'receipt' && e.supplierId === main.id).map(serialise),
+          recent.cover.diesel.dailyAverage,
+        )
+      : null
+    return monthlyReport({
+      month: q.month, today, entries, machines: inputs,
+      logbookUse: use, previousLogbookUse: previousUse, pump,
+      supplierNames: new Map(suppliers.map(x => [x.id, x.name])),
+    })
   }
 
   /** Hours (plant) or km (vehicles) the Fleet logbook records per machine, matched by the names it goes by. */

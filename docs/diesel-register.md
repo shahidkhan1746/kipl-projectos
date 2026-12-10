@@ -79,6 +79,20 @@ The site buys its diesel from Hazratbal Filling Station against an advance. The 
 
 **PDF:** the month on A4 landscape, with opening and closing stock, every entry with its running balance, totals by machine, diesel into hired machines, and signature lines for the store keeper and site in-charge. **Excel:** the same register as CSV.
 
+## Monthly report
+
+**Reports → Diesel Report** (or **Monthly report** on the register) opens one month as a report, with **Download PDF** for an A4 copy (the browser's print-to-PDF; the file is named after the month). It reads the same ledger the register does, so the two never disagree.
+
+- **Headline:** bought (litres, rupees), the rate paid, issued and its value, stock at the end (or today, with days of cover), diesel to deduct from hire firms, and the pump advance.
+- **What stands out:** the pump account if overdrawn or low, machines burning 15% or more worse than last month, diesel to recover from hire firms, spend, rate and issues against last month, and any gaps in the register.
+- **Stock movement:** opening + bought − issued ± stock checks = closing, and a day-by-day chart of issues, stock and deliveries.
+- **Spend and rates:** six months of spend and the average rate paid (weighted by litres), and every purchase with its bill number.
+- **Machines:** litres, cost and share of the month's value, L/hr (plant) or km/L (vehicles) against last month, and the cost per hour or per km.
+- **Diesel outside our machines:** hire firms (to deduct from their bills) and staff allowances, totalled apart: allowances are not recovered.
+- **Pump account:** the advance at the start, payments in, diesel drawn, the advance at the end, and every line.
+
+While a month is still running, its totals are compared with the same days of last month (1–9 November against 1–9 December), not all of it. Machines' L/hr and km/L compare with the whole of last month, since they are rates.
+
 ## Access
 
 Record: super admin, admin, project manager, engineer, supervisor (the Fleet logbook's roles). Correct, void and manage machines: super admin, admin, project manager. Read: the above plus accounts. Pump payments and the pump's rate: super admin, admin, project manager, accounts, accountant. Every call checks the project assignment.

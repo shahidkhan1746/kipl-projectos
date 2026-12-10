@@ -5,7 +5,7 @@ import { RolesGuard } from '../auth/guards/roles.guard'
 import { Roles } from '../auth/decorators/roles.decorator'
 import { User, UserRole } from '../users/user.entity'
 import { FuelService } from './fuel.service'
-import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
+import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto, FuelReportQueryDto } from './fuel.dto'
 import { StorageService } from '../storage/storage.service'
 
 /** The same people who keep the Fleet logbook record fuel; managers correct and void. */
@@ -26,6 +26,9 @@ export class FuelController {
   constructor(private readonly service: FuelService, private readonly storage: StorageService) {}
 
   @Get() register(@Query() q: FuelRegisterQueryDto, @Request() req: { user: User }) { return this.service.register(q, req.user) }
+
+  /** The month as a report, for whoever can read the register. */
+  @Get('report') report(@Query() q: FuelReportQueryDto, @Request() req: { user: User }) { return this.service.report(q, req.user) }
 
   @Post('entries') @Roles(...RECORD)
   create(@Body() dto: FuelEntryDto, @Request() req: { user: User }) { return this.service.createEntry(dto, req.user) }
