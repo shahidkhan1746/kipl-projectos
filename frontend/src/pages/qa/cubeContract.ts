@@ -48,6 +48,74 @@ export interface CubeRow {
   /** Derived server-side by cubeStage(); see backend/src/qa/cube-status.ts. */
   stage: CubeStage
   atRisk: boolean
+  /** IS 456 verdict on its 28-day result; null until crushed at 28 days. */
+  acceptance?: SampleAcceptance | null
+}
+
+/**
+ * IS 456 acceptance, worked out by the server over the whole register
+ * (backend/src/qa/cube-acceptance.ts). A set is not judged on its own: its
+ * result counts toward a group of four per grade, and must itself clear
+ * fck − 3.
+ */
+export type SampleStatus = 'complies' | 'group_fails' | 'below_individual' | 'pending' | 'invalid' | 'incomplete'
+
+export interface SampleAcceptance {
+  status: SampleStatus
+  result: number | null
+  group: number | null
+  groupFilled: number | null
+  groupMean: number | null
+}
+
+export interface GroupAcceptance {
+  number: number
+  sampleIds: string[]
+  mean: number
+  complete: boolean
+  complies: boolean | null
+}
+
+export interface GradeAcceptance {
+  grade: string
+  fck: number
+  sigma: number
+  sigmaSource: 'assumed' | 'established'
+  results: number
+  groupMinMean: number
+  individualMin: number
+  groups: GroupAcceptance[]
+  belowIndividual: number
+  invalid: number
+  incomplete: number
+  verdict: 'complies' | 'fails' | 'pending'
+}
+
+/** The grades out of GET /qa/cube-tests, or none from an older server. */
+export function acceptanceGrades(payload: unknown): GradeAcceptance[] {
+  const grades = (payload as { acceptance?: { grades?: unknown } } | null)?.acceptance?.grades
+  return Array.isArray(grades) ? (grades as GradeAcceptance[]) : []
+}
+
+export type Tone = 'good' | 'bad' | 'warn' | 'info'
+
+/** What a crushed set's badge says, in words, and its colour. */
+export function acceptanceBadge(a: SampleAcceptance, individualMin?: number): { label: string; tone: Tone } {
+  switch (a.status) {
+    case 'complies': return { label: 'Complies (IS 456)', tone: 'good' }
+    case 'group_fails': return { label: `Group ${a.group} fails`, tone: 'bad' }
+    case 'below_individual': return { label: individualMin != null ? `Below ${individualMin} MPa` : 'Below individual min', tone: 'bad' }
+    case 'pending': return { label: `Group ${a.group}: ${a.groupFilled} of 4`, tone: 'info' }
+    case 'invalid': return { label: 'Invalid sample', tone: 'warn' }
+    case 'incomplete': return { label: 'Fewer than 3 cubes', tone: 'warn' }
+  }
+}
+
+/** How σ was arrived at, for the line under each grade. */
+export function sigmaNote(g: GradeAcceptance): string {
+  return g.sigmaSource === 'established'
+    ? `σ ${g.sigma.toFixed(2)} from ${g.results} results`
+    : `σ ${g.sigma.toFixed(1)} assumed (Table 8) until 30 results; ${g.results} so far`
 }
 
 export interface CubeForm {

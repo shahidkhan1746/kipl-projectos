@@ -246,6 +246,9 @@ class QaState {
   final List<CubeTest> cubes;
   final CubeStats cubeStats;
 
+  /// IS 456 acceptance by grade, over the whole register.
+  final List<GradeAcceptance> cubeAcceptance;
+
   /// The cube register failed to load; the rest of QA may still have.
   final String? cubesError;
   final String? message;
@@ -261,6 +264,7 @@ class QaState {
     this.pendingPhotos = const [],
     this.cubes = const [],
     this.cubeStats = const CubeStats(),
+    this.cubeAcceptance = const [],
     this.cubesError,
     this.message,
     this.error,
@@ -276,6 +280,7 @@ class QaState {
     List<Map<String, String>>? pendingPhotos,
     List<CubeTest>? cubes,
     CubeStats? cubeStats,
+    List<GradeAcceptance>? cubeAcceptance,
     String? Function()? cubesError,
     String? message,
     String? error,
@@ -290,6 +295,7 @@ class QaState {
         pendingPhotos: pendingPhotos ?? this.pendingPhotos,
         cubes: cubes ?? this.cubes,
         cubeStats: cubeStats ?? this.cubeStats,
+        cubeAcceptance: cubeAcceptance ?? this.cubeAcceptance,
         cubesError: cubesError == null ? this.cubesError : cubesError(),
         message: message,
         error: error,
@@ -429,17 +435,29 @@ class QaNotifier extends StateNotifier<QaState> {
     state = state.copyWith(ncrs: list);
   }
 
+  /// Each fetch takes a ticket; an answer to an older one is dropped, so a slow
+  /// refresh cannot put back the register as it was before a newer save.
+  int _cubeFetch = 0;
+
   Future<void> fetchCubeTests() async {
+    final ticket = ++_cubeFetch;
     try {
       final res = await _dio.get(ApiEndpoints.qaCubeTests, queryParameters: {'projectId': _projectId});
+      if (ticket != _cubeFetch) return;
       final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : const <String, dynamic>{};
       final items = jsonList(data['items'])
           .whereType<Map>()
           .map((c) => CubeTest.fromJson(Map<String, dynamic>.from(c)))
           .toList();
       final stats = data['stats'] is Map ? CubeStats.fromJson(Map<String, dynamic>.from(data['stats'] as Map)) : const CubeStats();
-      state = state.copyWith(cubes: items, cubeStats: stats, cubesError: () => null);
+      state = state.copyWith(
+        cubes: items,
+        cubeStats: stats,
+        cubeAcceptance: acceptanceGrades(data),
+        cubesError: () => null,
+      );
     } on DioException catch (error) {
+      if (ticket != _cubeFetch) return;
       state = state.copyWith(cubesError: () => dioErrorMessage(error, 'The cube register could not be loaded.'));
     }
   }

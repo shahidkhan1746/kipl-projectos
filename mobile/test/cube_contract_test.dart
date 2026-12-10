@@ -103,4 +103,45 @@ void main() {
     ], today);
     expect(order.map((c) => c.id), ['late', 'dueToday', 'risk', 'passed']);
   });
+
+  test('a row carries its IS 456 verdict, and an unknown one is no verdict', () {
+    CubeTest row(Object? acceptance) => CubeTest.fromJson({'id': 'x', 'castDate': '2026-10-01', 'stage': 'PASSED', 'acceptance': acceptance});
+    final a = row({'status': 'below_individual', 'result': 21.01, 'group': 2, 'groupFilled': 1, 'groupMean': 21.01}).acceptance!;
+    expect(a.status, AcceptanceStatus.belowIndividual);
+    expect(a.result, 21.01);
+    expect(a.failing, isTrue);
+    expect(row({'status': 'something_new'}).acceptance, isNull);
+    expect(row(null).acceptance, isNull);
+  });
+
+  test('grades read off the list response, with their failures counted', () {
+    final grades = acceptanceGrades({
+      'items': [],
+      'acceptance': {
+        'grades': [
+          {
+            'grade': 'M30', 'fck': '30', 'sigma': 5, 'sigmaSource': 'established', 'results': 31,
+            'groupMinMean': 34, 'individualMin': 27, 'belowIndividual': 2, 'verdict': 'fails',
+            'groups': [
+              {'number': 1, 'sampleIds': ['a', 'b', 'c', 'd'], 'mean': '33.1', 'complete': true, 'complies': false},
+              {'number': 2, 'sampleIds': ['e'], 'mean': 35, 'complete': false, 'complies': null},
+            ],
+          },
+        ],
+      },
+    });
+    final g = grades.single;
+    expect(g.sigmaEstablished, isTrue);
+    expect(g.groups.first.mean, 33.1);
+    expect(g.groups.last.complies, isNull);
+    expect(g.failures, 3);
+    expect(acceptanceGrades({'items': [], 'stats': {}}), isEmpty);
+  });
+
+  test('group numbers read as runs, in words', () {
+    expect(numberRuns([1, 3]), '1 and 3');
+    expect(numberRuns([1, 2, 3, 5]), '1 to 3 and 5');
+    expect(numberRuns([1, 2, 4, 5]), '1, 2, 4 and 5');
+    expect(numberRuns([1, 2, 3, 5, 7, 8]), '1 to 3, 5, 7 and 8');
+  });
 }

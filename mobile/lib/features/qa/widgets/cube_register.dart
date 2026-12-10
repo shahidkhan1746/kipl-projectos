@@ -30,8 +30,76 @@ String cubeStageLabel(CubeTest c, DateTime today) {
     CubeStage.sevenDue => late > 0 ? '7-day break overdue $late d' : '7-day break due',
     CubeStage.sevenTested => '7-day done',
     CubeStage.twentyEightDue => late > 0 ? '28-day break overdue $late d' : '28-day break due',
-    CubeStage.passed => 'Passed',
-    CubeStage.failed => 'Failed',
+    // Only from a server too old to send IS 456 acceptance: the set's own
+    // mean against fck, which is not an IS 456 test, so not "passed".
+    CubeStage.passed => 'Met fck',
+    CubeStage.failed => 'Below fck',
+  };
+}
+
+String _mean(double v) => '${v.toStringAsFixed(2)} MPa';
+
+/// Ascending numbers as runs, in words: [1, 2, 3, 5, 7, 8] → '1 to 3, 5, 7 and 8'.
+String numberRuns(List<int> numbers) {
+  final runs = <String>[];
+  for (var i = 0; i < numbers.length;) {
+    var j = i;
+    while (j + 1 < numbers.length && numbers[j + 1] == numbers[j] + 1) {
+      j++;
+    }
+    runs.add(j - i >= 2 ? '${numbers[i]} to ${numbers[j]}' : j > i ? '${numbers[i]}, ${numbers[j]}' : '${numbers[i]}');
+    i = j + 1;
+  }
+  final flat = runs.join(', ');
+  final last = flat.lastIndexOf(', ');
+  return last < 0 ? flat : '${flat.substring(0, last)} and ${flat.substring(last + 2)}';
+}
+
+/// IS 456's verdict on a crushed set, in words.
+String acceptanceLabel(SampleAcceptance a, {double? individualMin}) => switch (a.status) {
+      AcceptanceStatus.complies => 'Complies',
+      AcceptanceStatus.groupFails => 'Group ${a.group} fails',
+      AcceptanceStatus.belowIndividual =>
+        individualMin != null ? 'Below ${_fck(individualMin)} MPa' : 'Below the minimum',
+      AcceptanceStatus.pending => 'Group ${a.group}: ${a.groupFilled} of 4',
+      AcceptanceStatus.invalid => 'Invalid sample',
+      AcceptanceStatus.incomplete => 'Fewer than 3 cubes',
+    };
+
+StatusPillType acceptancePill(AcceptanceStatus s) => switch (s) {
+      AcceptanceStatus.complies => StatusPillType.success,
+      AcceptanceStatus.groupFails || AcceptanceStatus.belowIndividual => StatusPillType.error,
+      AcceptanceStatus.pending => StatusPillType.info,
+      AcceptanceStatus.invalid || AcceptanceStatus.incomplete => StatusPillType.warning,
+    };
+
+EdgeTone _acceptanceEdge(AcceptanceStatus s) => switch (s) {
+      AcceptanceStatus.complies => EdgeTone.green,
+      AcceptanceStatus.groupFails || AcceptanceStatus.belowIndividual => EdgeTone.red,
+      AcceptanceStatus.pending => EdgeTone.blue,
+      AcceptanceStatus.invalid || AcceptanceStatus.incomplete => EdgeTone.amber,
+    };
+
+/// What IS 456 makes of this one result, in a sentence, with its numbers.
+String acceptanceNote(SampleAcceptance a, GradeAcceptance? g, String grade) {
+  final need = g == null ? '' : ' against ${_fck(g.groupMinMean)} needed';
+  final floor = g == null ? '' : ' This result clears the ${_fck(g.individualMin)} MPa minimum for any single $grade result.';
+  return switch (a.status) {
+    AcceptanceStatus.complies =>
+      'Complies with IS 456: group ${a.group} averaged ${_mean(a.groupMean ?? 0)}$need.$floor',
+    AcceptanceStatus.groupFails =>
+      'Group ${a.group} averaged ${_mean(a.groupMean ?? 0)}$need, so the concrete its four results '
+          'represent does not comply with IS 456 (cl. 16.1).',
+    AcceptanceStatus.belowIndividual =>
+      '${_mean(a.result ?? 0)} is under the ${g == null ? 'minimum' : '${_fck(g.individualMin)} MPa'} IS 456 allows '
+          'for any single $grade result, so the batch it came from does not comply (Table 11).',
+    AcceptanceStatus.pending =>
+      'Group ${a.group} has ${a.groupFilled} of its 4 results, ${_mean(a.groupMean ?? 0)} so far$need.$floor',
+    AcceptanceStatus.invalid =>
+      'A cube is more than 15% off the mean of the three, so IS 456 cl. 15.4 makes this sample invalid. '
+          'It counts toward no group.',
+    AcceptanceStatus.incomplete =>
+      'Fewer than three cubes were crushed, so this is not a test result under IS 456 cl. 15.4.',
   };
 }
 
@@ -111,7 +179,11 @@ class CubeRegister extends ConsumerWidget {
                       InlineErrorBanner(message: state.cubesError!, onRetry: notifier.fetchCubeTests),
                       const SizedBox(height: Space.sm),
                     ],
-                    CubePanel(cubes: state.cubes, stats: state.cubeStats, today: today),
+                    CubePanel(cubes: state.cubes, acceptance: state.cubeAcceptance, today: today),
+                    for (final g in state.cubeAcceptance) ...[
+                      const SizedBox(height: Space.sm),
+                      GradeAcceptanceCard(grade: g, cubes: state.cubes),
+                    ],
                   ],
                 ),
               );
@@ -119,7 +191,12 @@ class CubeRegister extends ConsumerWidget {
             final cube = ordered[i - 1];
             return Padding(
               padding: const EdgeInsets.only(bottom: Space.sm),
-              child: CubeRow(cube: cube, today: today, onTap: () => showCubeSheet(context, cube.id)),
+              child: CubeRow(
+                cube: cube,
+                today: today,
+                individualMin: state.cubeAcceptance.where((g) => g.grade == cube.grade).firstOrNull?.individualMin,
+                onTap: () => showCubeSheet(context, cube.id),
+              ),
             );
           },
         ),
@@ -140,12 +217,13 @@ class CubeRegister extends ConsumerWidget {
   }
 }
 
-/// The register at a glance: breaks due, sets at risk, the 28-day record.
+/// The register at a glance: breaks due, sets at risk, and how the concrete
+/// stands under IS 456.
 class CubePanel extends StatelessWidget {
-  const CubePanel({super.key, required this.cubes, required this.stats, required this.today});
+  const CubePanel({super.key, required this.cubes, required this.acceptance, required this.today});
 
   final List<CubeTest> cubes;
-  final CubeStats stats;
+  final List<GradeAcceptance> acceptance;
   final DateTime today;
 
   @override
@@ -155,14 +233,14 @@ class CubePanel extends StatelessWidget {
     final due = due7 + due28;
     final overdue = cubes.where((c) => c.overdueDays(today) > 0).length;
     final atRisk = cubes.where((c) => c.atRisk).length;
-    final failed = cubes.where((c) => c.stage == CubeStage.failed).length;
-    final passed = cubes.where((c) => c.stage == CubeStage.passed).length;
-    final judged = passed + failed;
+    final failures = acceptance.fold(0, (n, g) => n + g.failures);
+    final groups = acceptance.expand((g) => g.groups).where((g) => g.complete).toList();
+    final groupsMet = groups.where((g) => g.complies == true).length;
 
     final (PanelTone tone, String chip) = overdue > 0
         ? (PanelTone.low, '$overdue overdue')
-        : failed > 0
-            ? (PanelTone.low, failed == 1 ? '1 set failed' : '$failed sets failed')
+        : failures > 0
+            ? (PanelTone.low, failures == 1 ? '1 fails IS 456' : '$failures fail IS 456')
             : due > 0
                 ? (PanelTone.watch, '$due due')
                 : atRisk > 0
@@ -188,15 +266,16 @@ class CubePanel extends StatelessWidget {
           PanelFigure(due == 0 ? 'No breaks due' : (due == 1 ? '1 break due' : '$due breaks due')),
           const SizedBox(height: Space.xs),
           PanelText(
-            keepLastWords(judged == 0
-                ? '${cubes.length} ${cubes.length == 1 ? 'set' : 'sets'} in the register. None crushed at 28 days yet.'
-                : '$passed of $judged ${judged == 1 ? 'set' : 'sets'} met their grade at 28 days.'),
+            keepLastWords(groups.isEmpty
+                ? '${cubes.length} ${cubes.length == 1 ? 'set' : 'sets'} in the register. IS 456 judges results '
+                    'in groups of four; none is complete yet.'
+                : '$groupsMet of ${groups.length} ${groups.length == 1 ? 'group' : 'groups'} of four meet IS 456.'),
             faint: true,
           ),
-          if (judged > 0) ...[
+          if (groups.isNotEmpty) ...[
             const SizedBox(height: Space.sm),
             GlowBar(
-              fraction: passed / judged,
+              fraction: groupsMet / groups.length,
               colors: [PanelTone.good.from, PanelTone.good.to],
               glow: PanelTone.good.glow,
               onPanel: true,
@@ -208,7 +287,7 @@ class CubePanel extends StatelessWidget {
             GlassStat('7-day due', '$due7', tone: due7 > 0 ? PanelAccent.amber : PanelInk.ink),
             GlassStat('28-day due', '$due28', tone: due28 > 0 ? PanelAccent.amber : PanelInk.ink),
             GlassStat('At risk', '$atRisk', tone: atRisk > 0 ? PanelAccent.red : PanelInk.ink),
-            GlassStat('Failed', '$failed', tone: failed > 0 ? PanelAccent.red : PanelInk.ink),
+            GlassStat('IS 456 fails', '$failures', tone: failures > 0 ? PanelAccent.red : PanelInk.ink),
           ]),
         ],
       ),
@@ -216,11 +295,124 @@ class CubePanel extends StatelessWidget {
   }
 }
 
+/// One grade under IS 456: what its groups of four must reach, what each did,
+/// and what the code asks next when one falls short.
+class GradeAcceptanceCard extends StatelessWidget {
+  const GradeAcceptanceCard({super.key, required this.grade, required this.cubes});
+
+  final GradeAcceptance grade;
+  final List<CubeTest> cubes;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final status = context.status;
+    final g = grade;
+    String code(String id) => cubes.where((c) => c.id == id).firstOrNull?.sampleCode ?? id;
+    final filling = g.groups.any((x) => !x.complete);
+    final (String verdict, StatusPillType pill, EdgeTone edge) = switch (g.verdict) {
+      'fails' => ('Does not comply', StatusPillType.error, EdgeTone.red),
+      // Its last group still filling: complies as far as it has been judged.
+      'complies' => (filling ? 'Complies so far' : 'Complies', StatusPillType.success, EdgeTone.green),
+      _ => ('Awaiting 4 results', StatusPillType.info, EdgeTone.slate),
+    };
+    // Every failed group, and the latest two; the rest summed up, so a long
+    // register does not bury the one group that matters.
+    final shown = <GroupAcceptance>[
+      for (var i = 0; i < g.groups.length; i++)
+        if (g.groups[i].complies == false || i >= g.groups.length - 2) g.groups[i],
+    ];
+    // Named from the groups actually left out (each met its mean), not
+    // counted from 1: a failed group shown above may sit between them.
+    final omitted = [for (final gr in g.groups) if (!shown.contains(gr)) gr.number];
+
+    return EdgeCard(
+      tone: edge,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.xs,
+            children: [
+              Text('${g.grade} · IS 456 acceptance', style: theme.textTheme.titleSmall),
+              StatusPill(label: verdict, type: pill),
+            ],
+          ),
+          const SizedBox(height: Space.xs),
+          Text(
+            'Each group of four 28-day results must average ${_fck(g.groupMinMean)} MPa or more, '
+            'and no result may be under ${_fck(g.individualMin)}.',
+            style: theme.textTheme.bodySmall,
+          ),
+          Text(
+            g.sigmaEstablished
+                ? 'σ ${g.sigma.toStringAsFixed(2)} from this grade\'s ${g.results} results.'
+                : 'σ ${g.sigma.toStringAsFixed(1)} assumed (Table 8) until 30 results; ${g.results} so far.',
+            style: theme.textTheme.labelSmall,
+          ),
+          const SizedBox(height: Space.sm),
+          if (omitted.isNotEmpty)
+            Text(
+              omitted.length == 1
+                  ? 'Group ${omitted.single} met the mean.'
+                  : 'Groups ${numberRuns(omitted)} met the mean.',
+              style: theme.textTheme.labelMedium?.copyWith(color: status.success),
+            ),
+          for (final gr in shown)
+            Text(
+              gr.complete
+                  ? 'Group ${gr.number} (${gr.sampleIds.map(code).join(', ')}): ${_mean(gr.mean)}, '
+                      '${gr.complies == true ? 'meets' : 'misses'} ${_fck(g.groupMinMean)}'
+                  : 'Group ${gr.number}: ${gr.sampleIds.length} of 4, ${_mean(gr.mean)} so far',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: gr.complies == false
+                    ? status.danger
+                    : gr.complies == true
+                        ? status.success
+                        : null,
+                fontWeight: gr.complies == false ? FontWeight.w600 : null,
+              ),
+            ),
+          if (g.belowIndividual > 0)
+            Text(
+              g.belowIndividual == 1
+                  ? '1 result under ${_fck(g.individualMin)} MPa'
+                  : '${g.belowIndividual} results under ${_fck(g.individualMin)} MPa',
+              style: theme.textTheme.labelMedium?.copyWith(color: status.danger, fontWeight: FontWeight.w600),
+            ),
+          if (g.invalid > 0 || g.incomplete > 0)
+            Text(
+              [
+                if (g.invalid > 0) '${g.invalid} invalid (a cube 15% off the mean)',
+                if (g.incomplete > 0) '${g.incomplete} with fewer than 3 cubes',
+              ].join(' · '),
+              style: theme.textTheme.labelMedium?.copyWith(color: status.warning),
+            ),
+          if (g.verdict == 'fails') ...[
+            const SizedBox(height: Space.sm),
+            Text(
+              'IS 456 16.4: the members this concrete went into have to be checked for structural '
+              'adequacy (cores or a load test, cl. 17).',
+              style: theme.textTheme.bodySmall?.copyWith(color: status.danger),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class CubeRow extends StatelessWidget {
-  const CubeRow({super.key, required this.cube, required this.today, this.onTap});
+  const CubeRow({super.key, required this.cube, required this.today, this.individualMin, this.onTap});
 
   final CubeTest cube;
   final DateTime today;
+
+  /// Its grade's IS 456 minimum for a single result, for the badge.
+  final double? individualMin;
   final VoidCallback? onTap;
 
   @override
@@ -230,13 +422,14 @@ class CubeRow extends StatelessWidget {
     final c = cube;
     final late = c.overdueDays(today);
 
-    final edge = switch (c.stage) {
+    final a = c.acceptance;
+    final edge = a != null ? _acceptanceEdge(a.status) : switch (c.stage) {
       CubeStage.failed => EdgeTone.red,
       CubeStage.passed => EdgeTone.green,
       CubeStage.sevenDue || CubeStage.twentyEightDue => late > 0 ? EdgeTone.red : EdgeTone.amber,
       _ => c.atRisk ? EdgeTone.amber : EdgeTone.blue,
     };
-    final pill = switch (c.stage) {
+    final pill = a != null ? acceptancePill(a.status) : switch (c.stage) {
       CubeStage.failed => StatusPillType.error,
       CubeStage.passed => StatusPillType.success,
       CubeStage.sevenDue || CubeStage.twentyEightDue => late > 0 ? StatusPillType.error : StatusPillType.warning,
@@ -260,7 +453,10 @@ class CubeRow extends StatelessWidget {
             runSpacing: Space.xs,
             children: [
               Text('${c.sampleCode} · ${c.grade}', style: theme.textTheme.titleSmall),
-              StatusPill(label: cubeStageLabel(c, today), type: pill),
+              StatusPill(
+                label: a != null ? acceptanceLabel(a, individualMin: individualMin) : cubeStageLabel(c, today),
+                type: pill,
+              ),
             ],
           ),
           if (where.isNotEmpty) ...[
@@ -278,7 +474,13 @@ class CubeRow extends StatelessWidget {
                 Text(
                   '28-day ${_mpa(c.avg28dMpa!)} of ${_fck(c.fckMpa)}',
                   style: theme.textTheme.labelMedium?.copyWith(
-                    color: c.stage == CubeStage.failed ? status.danger : status.success,
+                    color: a == null
+                        ? (c.stage == CubeStage.failed ? status.danger : status.success)
+                        : a.failing
+                            ? status.danger
+                            : (a.status == AcceptanceStatus.invalid || a.status == AcceptanceStatus.incomplete)
+                                ? status.warning
+                                : status.success,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -464,12 +666,14 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             done: cube.break28dDate,
             loads: cube.loads28d,
             mean: cube.avg28dMpa,
-            footer: cube.avg28dMpa == null
-                ? null
-                : cube.stage == CubeStage.passed
-                    ? 'Meets ${cube.grade}.'
-                    : 'Below ${cube.grade}: ${_fck(cube.fckMpa)} MPa needed.',
-            footerDanger: cube.stage == CubeStage.failed,
+            footer: cube.acceptance != null
+                ? acceptanceNote(cube.acceptance!, state.cubeAcceptance.where((g) => g.grade == cube.grade).firstOrNull, cube.grade)
+                : cube.avg28dMpa == null
+                    ? null
+                    : cube.stage == CubeStage.passed
+                        ? 'Mean reached fck. IS 456 judges it in a group of four.'
+                        : 'Mean below fck. IS 456 judges it in a group of four.',
+            footerDanger: cube.acceptance?.failing ?? cube.stage == CubeStage.failed,
           ),
           if (age != null && canManage) ...[
             const SizedBox(height: Space.xl),

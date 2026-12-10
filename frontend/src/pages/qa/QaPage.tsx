@@ -12,6 +12,7 @@ import { formatDate } from '@/lib/date'
 import { listOf } from '@/lib/listOf'
 import {
   cubeCreatePayload, cubeBreakPayload, cubeBreakLoads, cubeLoads, strengthMpa, hasOutlier, num,
+  acceptanceGrades, acceptanceBadge, sigmaNote, type Tone,
   type CubeRow, type CubeStage,
 } from './cubeContract'
 import { toast } from '@/lib/notify'
@@ -71,6 +72,14 @@ const STAGE_BADGE: Record<CubeStage, { bg: string; color: string; border: string
   '28D_DUE':   { bg:'#fffbeb', color:'#b45309', border:'#fde68a', label:'28-Day Test Due' },
   PASSED:      { bg:'#ecfdf5', color:'#047857', border:'#a7f3d0', label:'✅ PASSED (28D)' },
   FAILED:      { bg:'#fef2f2', color:'#b91c1c', border:'#fecaca', label:'❌ FAILED (28D)' },
+}
+
+/** Badge colours by IS 456 verdict. */
+const TONE: Record<Tone, { bg: string; color: string; border: string }> = {
+  good: { bg:'#ecfdf5', color:'#047857', border:'#a7f3d0' },
+  bad:  { bg:'#fef2f2', color:'#b91c1c', border:'#fecaca' },
+  warn: { bg:'#fffbeb', color:'#b45309', border:'#fde68a' },
+  info: { bg:'#eff6ff', color:'#1d4ed8', border:'#bfdbfe' },
 }
 
 /** The server's own reason for refusing, when it gave one. */
@@ -279,11 +288,13 @@ export default function QaPage() {
   const countStage = (s: CubeStage) => cubeList.filter(c => c.stage === s).length
   const cubesDue7d  = countStage('7D_DUE')
   const cubesDue28d = countStage('28D_DUE')
-  const passedCubes = countStage('PASSED')
-  const failedCubes = countStage('FAILED')
   const atRiskCubes = cubeList.filter(c => c.atRisk).length
-  const tested28Count = passedCubes + failedCubes
-  const cubePassRate = tested28Count > 0 ? Math.round((passedCubes / tested28Count) * 100) + '%' : '—'
+  // IS 456 judges results in groups of four per grade, not set by set: the
+  // old "pass rate" counted sets whose own mean reached fck, which the code
+  // never asks. See backend/src/qa/cube-acceptance.ts.
+  const gradeAcceptance = acceptanceGrades(cubeTests)
+  const is456Failures = gradeAcceptance.reduce((n, g) => n + g.groups.filter(x => x.complies === false).length + g.belowIndividual, 0)
+  const codeOf = (id: string) => cubeList.find(c => c.id === id)?.sampleCode ?? id.slice(0, 6)
 
   function loadChecklist(clId: string) {
     const cl = clList.find((c: any) => c.id === clId)
@@ -309,7 +320,7 @@ export default function QaPage() {
     { label:'7-Day Tests Due',   value: cubesDue7d,      color: cubesDue7d > 0 ? C.amber : C.green },
     { label:'28-Day Tests Due',  value: cubesDue28d,     color: cubesDue28d > 0 ? C.amber : C.green },
     { label:'At Risk (< fck)',   value: atRiskCubes,     color: atRiskCubes > 0 ? C.red : C.green },
-    { label:'28D Pass Rate',     value: cubePassRate,    color: failedCubes > 0 ? C.red : C.green },
+    { label:'IS 456 Failures',   value: is456Failures,   color: is456Failures > 0 ? C.red : C.green },
   ] : [
     { label:'Total Inspections', value: dash?.totalInspections ?? 0, color: C.blue },
     { label:'Passed',            value: dash?.passed ?? 0,           color: C.green },
@@ -553,6 +564,49 @@ export default function QaPage() {
             </Button>
           </div>
 
+          {gradeAcceptance.length > 0 && (
+            <div style={{ background:C.card, borderRadius:16, border:'1.5px solid '+C.border, padding:'14px 18px', boxShadow:'0 1px 6px rgba(0,0,0,0.05)', display:'flex', flexDirection:'column', gap:12 }}>
+              <div>
+                <div style={{ fontSize:13, fontWeight:700, color:C.text1 }}>Acceptance by IS 456</div>
+                <div style={{ fontSize:11, color:C.text3 }}>
+                  Each group of four consecutive 28-day results must average at least fck + 0.825σ or fck + 3, whichever is greater, and no single result may fall below fck − 3 (cl. 16.1, Table 11 as amended). A set with a cube more than 15% off its mean is invalid (cl. 15.4).
+                </div>
+              </div>
+              {gradeAcceptance.map(g => {
+                const verdict = g.verdict === 'fails'
+                  ? { label: 'Does not comply', tone: TONE.bad }
+                  : g.verdict === 'complies'
+                    // Its last group still filling: complies as far as it has been judged.
+                    ? { label: g.groups.some(x => !x.complete) ? 'Complies so far' : 'Complies', tone: TONE.good }
+                    : { label: 'Awaiting four results', tone: TONE.info }
+                return (
+                  <div key={g.grade} style={{ borderTop:'1px solid #f1f5f9', paddingTop:10, display:'flex', flexDirection:'column', gap:4 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+                      <span style={{ fontWeight:800, color:C.blue }}>{g.grade}</span>
+                      <span style={{ display:'inline-flex', padding:'2px 10px', borderRadius:999, fontSize:11, fontWeight:700, background:verdict.tone.bg, color:verdict.tone.color, border:'1.5px solid '+verdict.tone.border }}>{verdict.label}</span>
+                      <span style={{ fontSize:11, color:C.text2 }}>Group mean ≥ {g.groupMinMean} MPa · each result ≥ {g.individualMin} MPa · {sigmaNote(g)}</span>
+                    </div>
+                    <div style={{ fontSize:11, color:C.text2, display:'flex', gap:12, flexWrap:'wrap' }}>
+                      {g.groups.map(gr => (
+                        <span key={gr.number} style={{ color: gr.complies === false ? C.red : gr.complies ? C.green : C.text3, fontWeight: gr.complies === false ? 700 : 500 }}>
+                          Group {gr.number} ({gr.sampleIds.map(codeOf).join(', ')}): {gr.complete ? `${gr.mean.toFixed(2)} MPa ${gr.complies ? 'meets' : 'misses'} ${g.groupMinMean}` : `${gr.sampleIds.length} of 4, ${gr.mean.toFixed(2)} MPa so far`}
+                        </span>
+                      ))}
+                      {g.belowIndividual > 0 && <span style={{ color:C.red, fontWeight:700 }}>{g.belowIndividual} result{g.belowIndividual === 1 ? '' : 's'} below {g.individualMin} MPa</span>}
+                      {g.invalid > 0 && <span style={{ color:C.amber }}>{g.invalid} invalid (15% rule)</span>}
+                      {g.incomplete > 0 && <span style={{ color:C.amber }}>{g.incomplete} with fewer than 3 cubes</span>}
+                    </div>
+                    {g.verdict === 'fails' && (
+                      <div style={{ fontSize:11, color:C.red }}>
+                        IS 456 16.4: the structural adequacy of the members this concrete went into has to be investigated (core tests or load test, cl. 17).
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
           <div style={{ background:C.card, borderRadius:16, border:'1.5px solid '+C.border, overflow:'hidden', boxShadow:'0 1px 6px rgba(0,0,0,0.05)' }}>
             {cubeError ? <div style={{ padding: 16 }}><QueryBanner isError onRetry={() => refetchCubes()} /></div>
             : cubeLoading ? <div style={{ display:'flex', justifyContent:'center', padding:40 }}><Spinner /></div>
@@ -581,6 +635,11 @@ export default function QaPage() {
                       const proj28d   = num(c.predicted28dMpa)
 
                       const statusBadge = STAGE_BADGE[c.stage] ?? STAGE_BADGE.CAST
+                      // A crushed set shows its IS 456 verdict, not whether its
+                      // own mean reached fck.
+                      const indivMin = gradeAcceptance.find(g => g.grade === c.grade)?.individualMin
+                      const is456 = c.acceptance ? acceptanceBadge(c.acceptance, indivMin) : null
+                      const badge = is456 ? { ...TONE[is456.tone], label: is456.label } : statusBadge
 
                       return (
                         <tr key={c.id} style={{ borderBottom: idx < cubeList.length-1 ? '1px solid #f1f5f9' : 'none' }}>
@@ -646,7 +705,7 @@ export default function QaPage() {
                           <td style={{ padding:'12px 16px' }}>
                             {actual28d != null ? (
                               <div>
-                                <span style={{ fontWeight:800, fontSize:13, color: actual28d >= fck ? C.green : C.red }}>
+                                <span style={{ fontWeight:800, fontSize:13, color: is456 ? TONE[is456.tone].color : actual28d >= fck ? C.green : C.red }}>
                                   {actual28d.toFixed(1)} MPa
                                 </span>
                                 <div style={{ fontSize:10, color:C.text3 }}>
@@ -665,8 +724,8 @@ export default function QaPage() {
                           </td>
 
                           <td style={{ padding:'12px 16px' }}>
-                            <span style={{ display:'inline-flex', padding:'3px 10px', borderRadius:999, fontSize:11, fontWeight:700, background:statusBadge.bg, color:statusBadge.color, border:'1.5px solid '+statusBadge.border }}>
-                              {statusBadge.label}
+                            <span style={{ display:'inline-flex', padding:'3px 10px', borderRadius:999, fontSize:11, fontWeight:700, background:badge.bg, color:badge.color, border:'1.5px solid '+badge.border }}>
+                              {badge.label}
                             </span>
                             {/* A cube can be at risk AND still owe a break. One
                                 badge would hide whichever came second. */}
