@@ -17,6 +17,8 @@ export interface UpdateVideo {
 
 // A dated record of project work, surfaced on the public Timeline & Gallery.
 @Entity('project_updates')
+// The AI vault's project-scoped sync reads a project's updates newest first
+@Index('idx_project_updates_project_date', ['projectId', 'date'])
 export class ProjectUpdate extends BaseEntity {
   @Column({ name: 'project_id', type: 'varchar', nullable: true })
   projectId: string | null

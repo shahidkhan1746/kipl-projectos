@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException, ForbiddenException, OnModuleInit, Logger } from '@nestjs/common'
+import { Injectable, NotFoundException, ForbiddenException, OnModuleInit, Logger, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { Repository } from 'typeorm'
 import { ProjectUpdate } from './project-update.entity'
 import { TeamMember } from './team-member.entity'
@@ -28,6 +29,8 @@ export class UpdatesService implements OnModuleInit {
   constructor(
     @InjectRepository(ProjectUpdate) private updates: Repository<ProjectUpdate>,
     @InjectRepository(TeamMember) private team: Repository<TeamMember>,
+    /** Takes a deleted entry out of the AI vault (saves are re-indexed by the KB interceptor). */
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   async onModuleInit() {
@@ -126,6 +129,7 @@ export class UpdatesService implements OnModuleInit {
     const u = await this.getOne(id)
     this.assertCanEdit(u, user)
     await this.updates.delete(id)
+    this.events?.emit('kb.entity.deleted', { type: 'project_update', id })
     return { ok: true }
   }
 

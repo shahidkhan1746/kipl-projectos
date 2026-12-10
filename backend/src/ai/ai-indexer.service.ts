@@ -9,6 +9,7 @@ import { VectorCorpusService, ChunkInsertItem } from './services/vector-corpus.s
 import { StorageService } from '../storage/storage.service'
 import { RagSanitizer } from './utils/rag-sanitizer.util'
 import { loadVscDocs, VSC_KNOWLEDGE_TYPES } from '../vsc/vsc-knowledge-loader'
+import { updateDoc } from '../project-updates/update-knowledge'
 
 // Parsers load on first use, not at boot: between them they cost ~5 s of CPU
 // on every free-tier wake, and only document indexing ever needs them.
@@ -792,6 +793,38 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       this.logger.error('Failed to index the VSC register:', err)
     }
 
+    // 24. Project updates: the dated record behind the public Construction
+    // Timeline, published or not. Older posts were saved without a project;
+    // they are indexed as they are, unassigned, never as this project's.
+    try {
+      const params: any[] = []
+      let where = ''
+      if (projectId) { where = ` WHERE project_id = $1 OR project_id IS NULL`; params.push(projectId) }
+      const keep: string[] = []
+      let indexed = 0, failed = 0
+      for (let offset = 0; ; offset += 500) {
+        const rows = await this.dataSource.query(`SELECT * FROM project_updates${where} ORDER BY date DESC, id LIMIT 500 OFFSET ${offset}`, params)
+        for (const u of rows) {
+          const d = updateDoc(u)
+          keep.push(d.sourceId)
+          try {
+            await this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+            indexed++
+            totalSources++
+          } catch (err: any) {
+            failed++
+            this.logger.warn(`Project update ${u.id} not indexed: ${err?.message}`)
+          }
+        }
+        if (rows.length < 500) break
+      }
+      // Updates deleted since the last sync, whose de-index was missed
+      const pruned = await this.vectorCorpusService.deleteSourcesNotIn('project_update', keep, projectId)
+      if (indexed > 0 || failed > 0) details.push(`Indexed ${indexed} Project Updates (Construction Timeline)${failed ? `; ${failed} failed, see the server log` : ''}${pruned ? `; removed ${pruned} chunks of deleted updates` : ''}`)
+    } catch (err) {
+      this.logger.error('Failed to index project updates:', err)
+    }
+
     return { indexedSources: totalSources, details }
   }
 
@@ -821,6 +854,7 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       fleet_log: 'fleet', om_log: 'om_log', om_event: 'om_event', om_pm_task: 'om_pm',
       boq_item: 'boq', task: 'task', ncr: 'ncr',
       vsc_work: 'vsc_work', vsc_daily: 'vsc_daily', vsc_test: 'vsc_test', vsc_event: 'vsc_event',
+      project_update: 'update',
     }
     return prefix[type] ? `${prefix[type]}_${id}` : null
   }
@@ -838,6 +872,11 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
     }
 
     const one = async (sql: string) => (await this.dataSource.query(sql, [id]))[0]
+    if (type === 'project_update') {
+      const u = await one(`SELECT * FROM project_updates WHERE id = $1`); if (!u) return 0
+      const d = updateDoc(u)
+      return this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+    }
     let text = '', sourceName = '', projectId = projectIdHint
 
     switch (type) {
