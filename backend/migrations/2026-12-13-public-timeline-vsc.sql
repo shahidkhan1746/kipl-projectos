@@ -7,9 +7,23 @@
 -- Photos are served from the website itself (frontend/public/site/media),
 -- resized and stripped of camera and location data.
 --
--- Added once; an entry already on the timeline with the same date and title is
--- not added again. Managers can edit or unpublish any of them under Project
--- Updates. Does nothing unless the Dal Lake project exists.
+-- Added once, ever: the seed writes its name to seed_markers in the same
+-- statement, and only adds the entries when that marker is new. So an entry a
+-- manager edits, unpublishes or deletes under Project Updates stays that way
+-- across restarts. An entry already on Dal Lake's timeline with the same date
+-- and title is not added. Does nothing (and leaves no marker) unless the Dal
+-- Lake project exists.
+CREATE TABLE IF NOT EXISTS seed_markers (
+  name varchar(120) PRIMARY KEY,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);
+
+WITH marker AS (
+  INSERT INTO seed_markers (name)
+  SELECT 'public-timeline-vsc-2026-12' FROM projects WHERE id = '4a5176c7-0f53-42cc-bbd8-1a7259648a96'
+  ON CONFLICT (name) DO NOTHING
+  RETURNING name
+)
 INSERT INTO project_updates (id, project_id, date, category, title, description, photos, videos, is_published, created_by, created_by_id, created_at, updated_at)
 SELECT u.id, p.id::text, u.date, u.category, u.title, u.description, u.photos, '[]'::jsonb, true, 'VSC coordination record', NULL, u.at, u.at
 FROM (VALUES
@@ -28,5 +42,11 @@ Load was applied in stages up to 110% of the design load, about 226 tonnes on th
 Working day and night shifts, the crews averaged about 35 columns a working day, with the night shift producing more than half of the reported output. The KIPL and Keller teams marked the milestone together at site.', '[{"url": "https://kiplstpsrinagar.com/site/media/vsc-2026-10-19-completed.webp", "key": "site/media/vsc-2026-10-19-completed.webp", "caption": "KIPL and Keller teams mark the completion of the stone columns"}]'::jsonb, '2026-10-19 12:00:00+05:30'::timestamptz)
 ) AS u (id, date, category, title, description, photos, at)
 CROSS JOIN (SELECT id FROM projects WHERE id = '4a5176c7-0f53-42cc-bbd8-1a7259648a96') p
-WHERE NOT EXISTS (SELECT 1 FROM project_updates x WHERE x.date = u.date AND lower(x.title) = lower(u.title))
+CROSS JOIN marker
+WHERE NOT EXISTS (
+  SELECT 1 FROM project_updates x
+  WHERE x.date = u.date AND lower(x.title) = lower(u.title)
+    -- Dal Lake's own timeline: its project, or the older posts saved without one.
+    AND (x.project_id = p.id::text OR x.project_id IS NULL)
+)
 ON CONFLICT (id) DO NOTHING;
