@@ -1,0 +1,16 @@
+/* The VSC completion record: what it adds to the shared A4 sheet (DieselReport.css). */
+.vrp-map{border:1px solid var(--line);border-radius:12px;overflow:hidden;break-inside:avoid}
+.vrp-map .vsc-map{width:100%;height:auto;max-height:none;display:block;border:none;border-radius:0}
+.drp .vsc-map-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--body);align-items:center}
+.drp .vsc-map-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.drp .vsc-ramp i{width:64px;height:8px;border-radius:999px}
+.drp .vsc-dot-undated{background:#fff;border:1.5px dashed #94a3b8}
+.drp .vsc-dot-measured{background:#fde68a;border:2px solid #0f766e}
+.vrp-parties{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.vrp-parties .drp-card{gap:2px}
+.vrp-parties h3{display:flex;align-items:center;gap:6px}
+.vrp-parties h3 i{width:9px;height:9px;border-radius:50%;display:inline-block;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.vrp-parties span{font-size:11.5px;color:var(--body)}
+.vrp-events td:first-child{white-space:nowrap;color:var(--body)}
+.vrp-days td{padding:4px 8px}
+.vrp-gap td{background:#fff7ed;-webkit-print-color-adjust:exact;print-color-adjust:exact}

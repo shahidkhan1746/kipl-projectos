@@ -6,7 +6,7 @@ import {
   SquaresFour, FileText, Envelope, Users, MapPin, Truck,
   Buildings, SignOut, CheckSquare, BookOpen,
   GitBranch, Kanban, Package, CurrencyInr,
-  ClipboardText, UserCircle, ChartBar, FilePdf, Gear, Drop, Sparkle, ShoppingCart, GasPump,
+  ClipboardText, UserCircle, ChartBar, FilePdf, Gear, Drop, Sparkle, ShoppingCart, GasPump, DotsNine,
 } from '@phosphor-icons/react'
 import { useAuthStore } from '@/store/auth.store'
 import { authApi } from '@/api/auth.api'
@@ -24,6 +24,8 @@ export const ALL_LINKS = [
   { section:'SITE',      label:'JHA Compliance', path:'/jha',               icon:Trophy,       roles:['super_admin','admin','project_manager','engineer','qa_engineer'] },
   // Accounts come for the diesel register's pump account (payments and receipts), not the logbook.
   { section:'SITE',      label:'Fleet & Plant Log', path:'/fleet', icon:Truck, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant'] },
+  // Ground improvement: engineers and QA keep it; accounts read it for billing, liaison for delay claims.
+  { section:'SITE',      label:'Ground Improvement (VSC)', path:'/vsc', icon:DotsNine, roles:['super_admin','admin','project_manager','engineer','qa_engineer','supervisor','accounts','accountant','liaison_officer'] },
   { section:'SITE',      label:'O&M (STP)',         path:'/om',    icon:Drop,  roles:['super_admin','admin','project_manager','engineer','qa_engineer'] },
   { section:'SITE',      label:'Material Log / Register', path:'/material-register', icon:Package, roles:['super_admin','admin','project_manager','engineer','supervisor'] },
   { section:'OFFICE', label:'Assets & Inventory', path:'/assets', icon:Package, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant','hr_officer'] },
@@ -40,6 +42,7 @@ export const ALL_LINKS = [
   { section:'FINANCE',   label:'Invoices',      path:'/accounting/invoices', icon:CurrencyInr,  roles:['super_admin','admin','project_manager','accounts','accountant'] },
   { section:'REPORTS',   label:'PDF Reports',   path:'/reports',            icon:FilePdf,      roles:['super_admin','admin','project_manager','hr_officer','liaison_officer','accounts','accountant'] },
   { section:'REPORTS',   label:'Monthly Report (MPR)', path:'/reports/mpr', icon:FileText,     roles:['super_admin','admin','project_manager','hr_officer','liaison_officer','accounts','accountant','engineer','supervisor','qa_engineer'] },
+  { section:'REPORTS',   label:'VSC Completion Record', path:'/reports/vsc', icon:DotsNine, roles:['super_admin','admin','project_manager','engineer','qa_engineer','supervisor','accounts','accountant','liaison_officer'] },
   { section:'REPORTS',   label:'Diesel Report', path:'/reports/diesel', icon:GasPump, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant'] },
   { section:'PUBLIC SITE', label:'Project Updates', path:'/updates',         icon:ImagesSquare, roles:['super_admin','admin','project_manager','engineer','liaison_officer','supervisor','qa_engineer'] },
   { section:'SETTINGS', label:'Integrations & Settings', path:'/settings', icon:Gear, roles:['super_admin','admin'] },
