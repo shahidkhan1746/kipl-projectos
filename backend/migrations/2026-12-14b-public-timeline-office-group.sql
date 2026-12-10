@@ -13,6 +13,10 @@
 -- deletes under Project Updates stays that way. An entry already on Dal Lake's
 -- timeline with the same date and title is not added. Does nothing unless the
 -- Dal Lake project exists.
+-- The AI vault's project-scoped sync reads a project's updates newest first
+-- (declared on the entity under the same name, so dev schema sync keeps it).
+CREATE INDEX IF NOT EXISTS idx_project_updates_project_date ON project_updates (project_id, date);
+
 CREATE TABLE IF NOT EXISTS seed_markers (
   name varchar(120) PRIMARY KEY,
   applied_at timestamptz NOT NULL DEFAULT now()

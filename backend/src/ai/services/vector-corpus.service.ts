@@ -411,6 +411,35 @@ export class VectorCorpusService {
     }
   }
 
+  /**
+   * Removes the chunks of one source type whose records are gone: every source of
+   * that type not in `keepSourceIds`, within the project (and project-less chunks)
+   * when one is given. A full sync calls it after re-indexing, so a delete whose
+   * de-index event was lost, or that happened under another embedding profile,
+   * is cleaned up the next time the vault is updated. Returns the chunks removed.
+   */
+  async deleteSourcesNotIn(
+    sourceType: string,
+    keepSourceIds: string[],
+    projectId?: string,
+    profileOverride?: AiEmbeddingProfile,
+  ): Promise<number> {
+    try {
+      const profile = profileOverride || (await this.profileService.getActiveProfile())
+      const table = this.sanitizeTableName(profile.tableName)
+      const res = await this.dataSource.query(
+        `DELETE FROM ${table}
+         WHERE "source_type" = $1 AND NOT ("source_id" = ANY($2::varchar[]))
+           AND ($3::varchar IS NULL OR "project_id" = $3 OR "project_id" IS NULL)`,
+        [sourceType, keepSourceIds, projectId ?? null],
+      )
+      return Array.isArray(res) && typeof res[1] === 'number' ? res[1] : 0
+    } catch (e: any) {
+      this.logger.warn(`deleteSourcesNotIn warning: ${e.message}`)
+      return 0
+    }
+  }
+
   async getCorpusStats(profileId: string): Promise<{ chunkCount: number; documentCount: number }> {
     const profile = await this.profileService.getProfileById(profileId)
     const table = this.sanitizeTableName(profile.tableName)

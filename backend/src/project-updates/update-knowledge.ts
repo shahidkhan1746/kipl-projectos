@@ -35,7 +35,12 @@ function captions(photos: unknown): string[] {
   return list.map(p => (p && typeof p === 'object' ? String((p as { caption?: unknown }).caption ?? '').trim() : '')).filter(Boolean)
 }
 
-export function updateDoc(u: UpdateRow, projectIdFallback?: string | null): UpdateDoc {
+/**
+ * An update saved without a project stays unassigned (visible to every project's
+ * assistant, as the public timeline is to everyone); it is never attributed to
+ * whichever project a sync happens to be run for.
+ */
+export function updateDoc(u: UpdateRow): UpdateDoc {
   const date = isoDate(u.date)
   const pics = captions(u.photos)
   const lines = [
@@ -50,6 +55,6 @@ export function updateDoc(u: UpdateRow, projectIdFallback?: string | null): Upda
     sourceType: 'project_update',
     sourceName: `Project Update: ${u.title} (${date})`,
     text: lines.join('\n').trim(),
-    projectId: u.project_id || projectIdFallback || null,
+    projectId: u.project_id || null,
   }
 }

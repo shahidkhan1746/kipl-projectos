@@ -794,18 +794,33 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
     }
 
     // 24. Project updates: the dated record behind the public Construction
-    // Timeline, published or not. Older posts were saved without a project.
+    // Timeline, published or not. Older posts were saved without a project;
+    // they are indexed as they are, unassigned, never as this project's.
     try {
       const params: any[] = []
-      let sql = `SELECT * FROM project_updates`
-      if (projectId) { sql += ` WHERE project_id = $1 OR project_id IS NULL`; params.push(projectId) }
-      const rows = await this.dataSource.query(`${sql} ORDER BY date DESC LIMIT 1000`, params)
-      for (const u of rows) {
-        const d = updateDoc(u, projectId)
-        await this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
-        totalSources++
+      let where = ''
+      if (projectId) { where = ` WHERE project_id = $1 OR project_id IS NULL`; params.push(projectId) }
+      const keep: string[] = []
+      let indexed = 0, failed = 0
+      for (let offset = 0; ; offset += 500) {
+        const rows = await this.dataSource.query(`SELECT * FROM project_updates${where} ORDER BY date DESC, id LIMIT 500 OFFSET ${offset}`, params)
+        for (const u of rows) {
+          const d = updateDoc(u)
+          keep.push(d.sourceId)
+          try {
+            await this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+            indexed++
+            totalSources++
+          } catch (err: any) {
+            failed++
+            this.logger.warn(`Project update ${u.id} not indexed: ${err?.message}`)
+          }
+        }
+        if (rows.length < 500) break
       }
-      if (rows.length > 0) details.push(`Indexed ${rows.length} Project Updates (Construction Timeline)`)
+      // Updates deleted since the last sync, whose de-index was missed
+      const pruned = await this.vectorCorpusService.deleteSourcesNotIn('project_update', keep, projectId)
+      if (indexed > 0 || failed > 0) details.push(`Indexed ${indexed} Project Updates (Construction Timeline)${failed ? `; ${failed} failed, see the server log` : ''}${pruned ? `; removed ${pruned} chunks of deleted updates` : ''}`)
     } catch (err) {
       this.logger.error('Failed to index project updates:', err)
     }
@@ -859,7 +874,7 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
     const one = async (sql: string) => (await this.dataSource.query(sql, [id]))[0]
     if (type === 'project_update') {
       const u = await one(`SELECT * FROM project_updates WHERE id = $1`); if (!u) return 0
-      const d = updateDoc(u, projectIdHint)
+      const d = updateDoc(u)
       return this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
     }
     let text = '', sourceName = '', projectId = projectIdHint

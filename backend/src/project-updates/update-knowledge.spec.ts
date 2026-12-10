@@ -34,8 +34,7 @@ describe('updateDoc', () => {
     expect(updateDoc(row({ date: new Date(2026, 3, 16) })).sourceName).toContain('(2026-04-16)')
   })
 
-  it('falls back to the project given for older entries saved without one', () => {
-    expect(updateDoc(row({ project_id: null }), 'dal').projectId).toBe('dal')
+  it('leaves an entry saved without a project unassigned', () => {
     expect(updateDoc(row({ project_id: null })).projectId).toBeNull()
   })
 })

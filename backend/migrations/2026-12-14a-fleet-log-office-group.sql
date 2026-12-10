@@ -164,10 +164,15 @@ WHERE NOT EXISTS (
     AND (f.date = v.date OR f.hour_close = v.hour_close::numeric)
     AND CASE v.family
       -- KIPL's PC210 goes by many names on site; a "Sany Poclain" is the hired one
+      -- and "Poclain" is any excavator, so another machine's meter (outside the
+      -- PC210's 6,600-7,300 h over this period) does not count as the PC210
       WHEN 'pc210' THEN regexp_replace(lower(coalesce(f.machine_id, '') || coalesce(f.machine_type, '')), '[^a-z0-9]', '', 'g') ~ '(pc210|poclain|poklain|poklen|pocklin|komatsu)'
                     AND regexp_replace(lower(coalesce(f.machine_id, '')), '[^a-z0-9]', '', 'g') !~ 'sany'
+                    AND (f.hour_close IS NULL OR f.hour_close BETWEEN 6600 AND 7300)
       -- in Oct-Nov 2025 the hired Sany was the only excavator, called the Poclain too
+      -- (its meter was at 2,695-2,725 h)
       WHEN 'sany' THEN regexp_replace(lower(coalesce(f.machine_id, '') || coalesce(f.machine_type, '')), '[^a-z0-9]', '', 'g') ~ '(sany|poclain|poklain|poklen|pocklin|excavator)'
+                    AND (f.hour_close IS NULL OR f.hour_close BETWEEN 2600 AND 2800)
       ELSE regexp_replace(lower(coalesce(f.machine_id, '') || coalesce(f.machine_type, '')), '[^a-z0-9]', '', 'g') ~ '(^dg|dgset|genset|generator|powerol)'
     END
 )
