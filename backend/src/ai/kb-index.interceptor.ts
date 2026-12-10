@@ -20,6 +20,8 @@ function typeForPath(path: string): string | null {
   if (p.startsWith('hr/attendance')) return 'attendance'
   if (p.startsWith('hr/employees')) return 'employee'
   if (p.startsWith('wbs')) return 'wbs_task'
+  // Timeline entries; not the photo upload or the public team roster beside them
+  if (p.startsWith('project-updates') && !p.startsWith('project-updates/upload') && !p.startsWith('project-updates/team')) return 'project_update'
   return null
 }
 
