@@ -68,3 +68,20 @@ describe('pump account', () => {
     expect(pumpAccount({ ...HFS, rate: null }, [pay('2026-11-01', 50000)], [], 144)).toMatchObject({ balanceLitres: null, daysCovered: null, warning: null })
   })
 })
+
+describe('pumpAccount with petrol', () => {
+  it('values an unpriced petrol purchase at the pump\'s petrol price, never its diesel one', () => {
+    const acc = pumpAccount(
+      { id: 'hfs', name: 'HFS', rate: 96.42, petrolRate: 103.5 },
+      [],
+      [
+        { id: 'd', date: '2026-12-01', createdAt: '2026-12-01T08:00:00Z', litres: 100, rate: null, amount: null, billNo: null, remarks: null },
+        { id: 'p', date: '2026-12-02', createdAt: '2026-12-02T08:00:00Z', fuelType: 'petrol', litres: 20, rate: null, amount: null, billNo: null, remarks: null },
+      ],
+      null,
+    )
+    expect(acc.lines.map(l => [l.fuelType, l.amount, l.rate])).toEqual([['diesel', 9642, 96.42], ['petrol', 2070, 103.5]])
+    expect(acc.taken).toBe(11712)
+  })
+})
+

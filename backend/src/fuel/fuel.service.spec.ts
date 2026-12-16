@@ -362,6 +362,23 @@ describe('FuelService pump account', () => {
     await expect(service.createPayment(payment(), user)).rejects.toThrow('no filling station')
   })
 
+  it('puts petrol on the pump only when the pump is named, and at its petrol price', async () => {
+    const { service, suppliers } = setup({ pump: true })
+    // No supplier: bought for cash, not drawn from the diesel advance.
+    expect((await service.createEntry(receipt({ fuelType: 'petrol', litres: 20, rate: 102 }), user)).entry)
+      .toMatchObject({ fuelType: 'petrol', supplierId: null, rate: 102, amount: 2040 })
+    // From the pump with no price, and no petrol price set: left unpriced, never at diesel's 96.42.
+    expect((await service.createEntry(receipt({ fuelType: 'petrol', litres: 20, supplierId: 'hfs' }), user)).entry)
+      .toMatchObject({ supplierId: 'hfs', rate: null, amount: null })
+    await service.saveSupplier('hfs', { projectId: PROJECT, name: 'Hazratbal Filling Station', petrolRate: 103.5 }, user)
+    // Setting the petrol price keeps the diesel one.
+    expect(suppliers.rows.find(x => x.id === 'hfs')).toMatchObject({ rate: '96.42', petrolRate: 103.5 })
+    expect((await service.createEntry(receipt({ fuelType: 'petrol', litres: 20, supplierId: 'hfs' }), user)).entry)
+      .toMatchObject({ supplierId: 'hfs', rate: 103.5, amount: 2070 })
+    // Diesel with no supplier still comes from the pump, as before.
+    expect((await service.createEntry(receipt({}), user)).entry).toMatchObject({ fuelType: 'diesel', supplierId: 'hfs', rate: 96.42 })
+  })
+
   it('keeps one default supplier and its price editable', async () => {
     const { service, suppliers } = setup({ pump: true })
     await service.saveSupplier('hfs', { projectId: PROJECT, name: 'Hazratbal Filling Station', rate: 97.5 }, user)

@@ -94,6 +94,17 @@ describe('ProjectScopeInterceptor — inbound', () => {
     expect(req.query.projectId).toBe(OURS)
   })
 
+  it('fills it in on Express 5, where req.query is a getter with no setter', async () => {
+    // Express 5 defines query on the request prototype as a getter only, so
+    // assigning to it throws: a 500 on every GET a one-project user made
+    // without a projectId (GET /projects/:id among them).
+    const proto = { get query() { return { month: '2026-12' } } }
+    const { query: _ignored, ...rest } = request()
+    const req = Object.assign(Object.create(proto), rest) as FakeRequest
+    await run([OURS], req, {})
+    expect(req.query).toEqual({ month: '2026-12', projectId: OURS })
+  })
+
   it('refuses a user on no project', async () => {
     await expect(run([], request(), {})).rejects.toBeInstanceOf(ForbiddenException)
   })

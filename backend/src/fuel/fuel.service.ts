@@ -21,7 +21,7 @@ export interface FuelEntryWarning { kind: 'negative_stock' | 'possible_duplicate
 function serialise(e: FuelEntry) {
   return { ...e, litres: Number(e.litres), rate: n(e.rate), amount: n(e.amount), meterReading: n(e.meterReading), supplierId: e.supplierId ?? null }
 }
-const serialiseSupplier = (s: FuelSupplier) => ({ ...s, rate: n(s.rate) })
+const serialiseSupplier = (s: FuelSupplier) => ({ ...s, rate: n(s.rate), petrolRate: n(s.petrolRate) })
 const serialisePayment = (e: FuelSupplierEntry) => ({ ...e, amount: Number(e.amount), litres: n(e.litres), rate: n(e.rate) })
 const rupees = (v: number) => `Rs ${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 const machineInput = (m: FuelMachine): MachineInput => ({
@@ -75,7 +75,7 @@ export class FuelService {
     const main = suppliers.find(x => x.isDefault && x.active) ?? null
     const pump = main
       ? pumpAccount(
-          { id: main.id, name: main.name, rate: n(main.rate) },
+          { id: main.id, name: main.name, rate: n(main.rate), petrolRate: n(main.petrolRate) },
           supplierEntries.filter(e => e.supplierId === main.id).map(serialisePayment),
           all.filter(e => e.entryType === 'receipt' && e.supplierId === main.id).map(serialise),
           summary.cover.diesel.dailyAverage,
@@ -116,14 +116,14 @@ export class FuelService {
     const recent = summarise(runLedger(entries, inputs), inputs, today, today, new Map(), today)
     const pump = main
       ? pumpAccount(
-          { id: main.id, name: main.name, rate: n(main.rate) },
+          { id: main.id, name: main.name, rate: n(main.rate), petrolRate: n(main.petrolRate) },
           supplierEntries.filter(e => e.supplierId === main.id).map(serialisePayment),
           all.filter(e => e.entryType === 'receipt' && e.supplierId === main.id).map(serialise),
           recent.cover.diesel.dailyAverage,
         )
       : null
     return monthlyReport({
-      month: q.month, today, entries, machines: inputs,
+      month: q.month, today, entries, machines: inputs, fuel: q.fuel ?? 'diesel',
       logbookUse: use, previousLogbookUse: previousUse, pump,
       supplierNames: new Map(suppliers.map(x => [x.id, x.name])),
     })
@@ -203,8 +203,10 @@ export class FuelService {
     if (dto.entryType === 'receipt') {
       const supplier = await this.supplierFor(dto)
       let rate = n(dto.rate), amount = n(dto.amount)
-      // Bought from the pump with no price given: the pump's current price.
-      if (rate === null && amount === null && supplier?.rate) rate = Number(supplier.rate)
+      // Bought from the pump with no price given: the pump's current price
+      // for that fuel. Petrol is never priced at the diesel rate.
+      const listRate = dto.fuelType === 'petrol' ? supplier?.petrolRate : supplier?.rate
+      if (rate === null && amount === null && listRate) rate = Number(listRate)
       if (rate !== null && amount === null) amount = Math.round(rate * litres * 100) / 100
       if (amount !== null && rate === null) rate = Math.round((amount / litres) * 100) / 100
       return {
@@ -240,6 +242,9 @@ export class FuelService {
       return chosen
     }
     const named = text(dto.supplier)
+    // Petrol is bought for cash as often as from the pump: a petrol purchase
+    // goes on the pump's advance only when the pump is named.
+    if (!named && dto.fuelType === 'petrol') return null
     const listed = await this.suppliers.find({ where: { projectId: dto.projectId, active: true } })
     if (!named) return listed.find(x => x.isDefault) ?? null
     return listed.find(x => normaliseName(x.name) === normaliseName(named)) ?? null
@@ -377,7 +382,13 @@ export class FuelService {
     if (makeDefault) {
       for (const other of others.filter(x => x.id !== id && x.isDefault)) await this.suppliers.save(Object.assign(other, { isDefault: false }))
     }
-    const data = { projectId: dto.projectId, name, rate: n(dto.rate), isDefault: makeDefault, active: dto.active ?? existing?.active ?? true }
+    // A price not sent is kept: setting the petrol price must not wipe the diesel one.
+    const data = {
+      projectId: dto.projectId, name,
+      rate: dto.rate !== undefined ? n(dto.rate) : existing?.rate ?? null,
+      petrolRate: dto.petrolRate !== undefined ? n(dto.petrolRate) : existing?.petrolRate ?? null,
+      isDefault: makeDefault, active: dto.active ?? existing?.active ?? true,
+    }
     return serialiseSupplier(await this.suppliers.save(existing ? Object.assign(existing, data) : this.suppliers.create(data)))
   }
 

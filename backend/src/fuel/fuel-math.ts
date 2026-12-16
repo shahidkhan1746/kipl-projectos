@@ -195,9 +195,10 @@ export interface FuelSummary {
   /** issuedCost covers only issuedPricedLitres: the litres issued once a priced purchase existed. */
   totals: Record<FuelKind, { received: number; receivedAmount: number; issued: number; issuedCost: number; issuedPricedLitres: number; adjusted: number }>
   machines: MachineUse[]
-  hiredOwners: { ownerName: string; litres: number; cost: number | null; machines: string[] }[]
-  /** Diesel given to staff for their own vehicles in the period, by person. Out of stock like any issue; not machine work. */
-  staff: { person: string; litres: number; fills: number; cost: number | null; vehicles: string[] }[]
+  /** By hire firm and fuel: a firm with a diesel excavator and a petrol pump has two lines, one per register. */
+  hiredOwners: { ownerName: string; fuelType: FuelKind; litres: number; cost: number | null; machines: string[] }[]
+  /** Fuel given to staff for their own vehicles in the period, by person and fuel. Out of stock like any issue; not machine work. */
+  staff: { person: string; fuelType: FuelKind; litres: number; fills: number; cost: number | null; vehicles: string[] }[]
   warnings: FuelWarning[]
   /**
    * How long the stock lasts at the recent rate of issue: litres issued per
@@ -312,11 +313,13 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
   }
   for (const [logbookMachine, litres] of unlisted) warnings.push({ kind: 'unlisted_machine', logbookMachine, litres })
 
-  const owners = new Map<string, { ownerName: string; litres: number; cost: number | null; machines: string[] }>()
+  const owners = new Map<string, FuelSummary['hiredOwners'][number]>()
   for (const u of used) {
     if (u.ownership !== 'hired' || !u.litres) continue
-    const key = u.ownerName?.trim() || 'Hire firm not named'
-    const o = owners.get(key) ?? { ownerName: key, litres: 0, cost: 0, machines: [] }
+    const name = u.ownerName?.trim() || 'Hire firm not named'
+    // One line per firm and fuel: each register lists its own.
+    const key = `${u.fuelType}|${name}`
+    const o = owners.get(key) ?? { ownerName: name, fuelType: u.fuelType, litres: 0, cost: 0, machines: [] }
     o.litres = round(o.litres + u.litres)
     o.cost = o.cost === null || u.cost === null ? null : round(o.cost + u.cost)
     o.machines.push(u.name)
@@ -326,8 +329,9 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
   const staff = new Map<string, FuelSummary['staff'][number]>()
   for (const u of used) {
     if (u.ownership !== 'staff' || !u.litres) continue
-    const key = u.ownerName?.trim() || u.operator?.trim() || 'Staff member not named'
-    const p = staff.get(key) ?? { person: key, litres: 0, fills: 0, cost: 0, vehicles: [] }
+    const person = u.ownerName?.trim() || u.operator?.trim() || 'Staff member not named'
+    const key = `${u.fuelType}|${person}`
+    const p = staff.get(key) ?? { person, fuelType: u.fuelType, litres: 0, fills: 0, cost: 0, vehicles: [] }
     p.litres = round(p.litres + u.litres)
     p.fills += u.fills
     p.cost = p.cost === null || u.cost === null ? null : round(p.cost + u.cost)

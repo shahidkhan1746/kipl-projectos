@@ -27,7 +27,7 @@ const PROGRESS: Record<CoverLevel, { offset: number; color: string }[]> = {
 }
 const GLOW: Record<CoverLevel, string> = { low: 'rgba(239,68,68,0.75)', watch: 'rgba(250,204,21,0.6)', good: 'rgba(45,212,191,0.65)', unknown: 'rgba(148,163,184,0.4)' }
 
-export function StockGauge({ litres, days, dailyAverage }: { litres: number; days: number | null; dailyAverage: number | null }) {
+export function StockGauge({ litres, days, dailyAverage, fuel = 'diesel' }: { litres: number; days: number | null; dailyAverage: number | null; fuel?: 'diesel' | 'petrol' }) {
   const value = days === null ? GAUGE_DAYS : Math.max(0, Math.min(GAUGE_DAYS, days))
   const level = coverLevel(days)
   const option: EChartsOption = {
@@ -77,7 +77,7 @@ export function StockGauge({ litres, days, dailyAverage }: { litres: number; day
     ],
   }
   return (
-    <div className="echart-unzoom" role="img" aria-label={`${fmt(litres)} litres of diesel in stock${days === null ? '' : `, about ${fmt(days)} days at ${fmt(dailyAverage ?? 0)} litres a day`}`}>
+    <div className="echart-unzoom" role="img" aria-label={`${fmt(litres)} litres of ${fuel} in stock${days === null ? '' : `, about ${fmt(days)} days at ${fmt(dailyAverage ?? 0)} litres a day`}`}>
       <ReactECharts option={option} style={{ height: 'calc(270px * var(--ui-zoom))', width: '100%' }} opts={{ renderer: 'canvas' }} notMerge />
     </div>
   )

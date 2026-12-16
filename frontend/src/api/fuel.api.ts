@@ -34,7 +34,14 @@ export interface FuelEntry {
 }
 
 /** Where the site buys fuel. The default one is assumed for a purchase naming none, at its current rate. */
-export interface FuelSupplier { id: string; projectId: string; name: string; rate: number | null; isDefault: boolean; active: boolean }
+export interface FuelSupplier {
+  id: string; projectId: string; name: string
+  /** Diesel, per litre. */
+  rate: number | null
+  /** Petrol, per litre: a petrol purchase is never priced at the diesel rate. */
+  petrolRate?: number | null
+  isDefault: boolean; active: boolean
+}
 
 export const PAYMENT_MODES = ['NEFT', 'RTGS', 'IMPS', 'UPI', 'Cheque', 'Cash'] as const
 export type PaymentMode = (typeof PAYMENT_MODES)[number]
@@ -46,6 +53,8 @@ export type PaymentMode = (typeof PAYMENT_MODES)[number]
  */
 export interface PumpLine {
   id: string; kind: 'payment' | 'lift' | 'purchase'; date: string
+  /** The fuel a purchase was; null for payments and lifts. */
+  fuelType?: FuelType | null
   amount: number; estimated: boolean; litres: number | null; rate: number | null
   mode: string | null; reference: string | null; remarks: string | null; recordedByName: string | null
   /** The paper behind the line: a payment's bank receipt, a purchase's slip photo. */
@@ -87,9 +96,10 @@ export interface FuelSummary {
   stock: Record<FuelType, { opening: number; closing: number; now: number }>
   totals: Record<FuelType, { received: number; receivedAmount: number; issued: number; issuedCost: number; issuedPricedLitres: number; adjusted: number }>
   machines: MachineUse[]
-  hiredOwners: { ownerName: string; litres: number; cost: number | null; machines: string[] }[]
+  /** By firm and fuel; older servers send no fuelType (diesel). */
+  hiredOwners: { ownerName: string; fuelType?: FuelType; litres: number; cost: number | null; machines: string[] }[]
   /** Diesel given to staff for their own vehicles, by person. Out of stock like any issue; not machine work. */
-  staff: { person: string; litres: number; fills: number; cost: number | null; vehicles: string[] }[]
+  staff: { person: string; fuelType?: FuelType; litres: number; fills: number; cost: number | null; vehicles: string[] }[]
   warnings: FuelWarning[]
   /** Litres issued per day recently (up to 14 days), and how many days the stock lasts at that rate. */
   cover: Record<FuelType, { dailyAverage: number | null; daysOfCover: number | null; windowDays: number }>
@@ -114,7 +124,7 @@ export interface FuelEntryWrite {
 export type FuelMachineWrite = Omit<FuelMachine, 'id' | 'assetId'> & { assetId?: string | null }
 export interface SavedFuelEntry { entry: FuelEntry; warnings: { kind: string; message: string }[] }
 export interface FuelPaymentWrite { projectId: string; supplierId?: string | null; date: string; amount: number; mode?: PaymentMode | null; reference?: string | null; remarks?: string | null; receiptUrl?: string | null; requestKey?: string | null }
-export interface FuelSupplierWrite { projectId: string; name: string; rate?: number | null; isDefault?: boolean; active?: boolean }
+export interface FuelSupplierWrite { projectId: string; name: string; rate?: number | null; petrolRate?: number | null; isDefault?: boolean; active?: boolean }
 
 /** One month of the register as a report: backend/src/fuel/fuel-report.ts. */
 export interface MonthTotals {
@@ -139,6 +149,8 @@ export interface ReportMachine {
 }
 
 export interface MonthlyReport {
+  /** Which register: every figure is of this fuel. Older servers send none: diesel. */
+  fuel?: FuelType
   month: string; from: string; to: string; previousMonth: string; inProgress: boolean; generatedOn: string
   summary: FuelSummary
   /** Last month; for a month in progress, only its same days (1 to previousTo). */
@@ -159,7 +171,7 @@ export interface MonthlyReport {
 
 export const fuelApi = {
   register: (projectId: string, from: string, to: string) => api.get<FuelRegister>('/api/v1/fuel', { params: { projectId, from, to } }),
-  report: (projectId: string, month: string) => api.get<MonthlyReport>('/api/v1/fuel/report', { params: { projectId, month } }),
+  report: (projectId: string, month: string, fuel: FuelType = 'diesel') => api.get<MonthlyReport>('/api/v1/fuel/report', { params: { projectId, month, fuel } }),
   create: (data: FuelEntryWrite) => api.post<SavedFuelEntry>('/api/v1/fuel/entries', data),
   update: (id: string, data: FuelEntryWrite) => api.put<SavedFuelEntry>(`/api/v1/fuel/entries/${id}`, data),
   void: (id: string, projectId: string, reason: string) => api.post<FuelEntry>(`/api/v1/fuel/entries/${id}/void`, { projectId, reason }),

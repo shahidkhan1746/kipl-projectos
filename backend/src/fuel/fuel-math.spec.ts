@@ -75,7 +75,7 @@ describe('summary for a period', () => {
     expect(s.totals.diesel).toMatchObject({ received: 600, issued: 520, adjusted: 0 })
     expect(s.warnings).toContainEqual({ kind: 'unpriced_receipts', fuelType: 'diesel', count: 1, litres: 600 })
     expect(s.machines.find(m => m.machineId === 'jcb')).toMatchObject({ litres: 70, fills: 2, operator: 'Yasir' })
-    expect(s.hiredOwners).toEqual([{ ownerName: 'Wani Infra', litres: 250, cost: null, machines: ['Sany excavator', 'Road roller'] }])
+    expect(s.hiredOwners).toEqual([{ ownerName: 'Wani Infra', fuelType: 'diesel', litres: 250, cost: null, machines: ['Sany excavator', 'Road roller'] }])
   })
 
   it('says how many days the stock lasts at the recent rate of issue', () => {
@@ -101,7 +101,7 @@ describe('summary for a period', () => {
     ], withCar)
     const s = summarise(rows, withCar, '2026-11-01', '2026-11-30')
     // Out of stock and costed like any issue: 30 L at 96.42.
-    expect(s.staff).toEqual([{ person: 'Rinku', litres: 30, fills: 3, cost: 2892.6, vehicles: ["Rinku's car"] }])
+    expect(s.staff).toEqual([{ person: 'Rinku', fuelType: 'diesel', litres: 30, fills: 3, cost: 2892.6, vehicles: ["Rinku's car"] }])
     expect(s.totals.diesel.issued).toBe(430)
     expect(s.stock.diesel.closing).toBe(570)
     // Not plant: no burn rate, no meter warnings, and the Komatsu's own burn is untouched by it.

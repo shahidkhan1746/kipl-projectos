@@ -43,8 +43,11 @@ class DieselGauge extends StatelessWidget {
       {super.key,
       required this.litres,
       required this.days,
-      required this.dailyAverage});
+      required this.dailyAverage,
+      this.fuel = 'diesel'});
 
+  /// 'diesel' or 'petrol': the same dial for each register.
+  final String fuel;
   final double litres;
   final double? days;
   final double? dailyAverage;
@@ -57,7 +60,7 @@ class DieselGauge extends StatelessWidget {
     final target =
         days == null ? 1.0 : (days!.clamp(0, gaugeDays) / gaugeDays).toDouble();
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final label = '${litresLabel(litres)} of diesel in stock'
+    final label = '${litresLabel(litres)} of $fuel in stock'
         '${days == null ? '' : ', about ${days!.toStringAsFixed(1)} days at ${litresLabel(dailyAverage ?? 0)} a day'}';
     final daysLine = days == null
         ? 'no recent issues'
@@ -303,13 +306,14 @@ class _DialPainter extends CustomPainter {
 
 /// A rounded pill saying how worried to be, with a dot in the level's colour.
 class CoverChip extends StatelessWidget {
-  const CoverChip({super.key, required this.level});
+  const CoverChip({super.key, required this.level, this.fuel = 'diesel'});
 
   final CoverLevel level;
+  final String fuel;
 
   @override
   Widget build(BuildContext context) =>
-      PanelChip(label: coverLevelLabel(level), tone: _tones[level]!);
+      PanelChip(label: coverLevelLabel(level, fuel: fuel), tone: _tones[level]!);
 }
 
 /// The Stock tab's opening panel: the dial, how long the diesel lasts, and
@@ -360,15 +364,15 @@ class DieselStockHero extends StatelessWidget {
             spacing: Space.sm,
             runSpacing: Space.sm,
             children: [
-              const Text(
-                'DIESEL IN STOCK',
-                style: TextStyle(
+              Text(
+                '${state.fuel.toUpperCase()} IN STOCK',
+                style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 1.4,
                     color: _inkSoft),
               ),
-              CoverChip(level: level),
+              CoverChip(level: level, fuel: state.fuel),
             ],
           ),
           const SizedBox(height: Space.xs),
@@ -376,7 +380,8 @@ class DieselStockHero extends StatelessWidget {
             child: DieselGauge(
                 litres: state.stockNow,
                 days: state.daysOfCover,
-                dailyAverage: state.dailyAverage),
+                dailyAverage: state.dailyAverage,
+                fuel: state.fuel),
           ),
           Text(
             keepLastWords(coverText(
@@ -384,6 +389,7 @@ class DieselStockHero extends StatelessWidget {
               daysOfCover: state.daysOfCover,
               windowDays: state.coverWindowDays,
               today: state.today,
+              fuel: state.fuel,
             )),
             textAlign: TextAlign.center,
             style: const TextStyle(
@@ -458,7 +464,7 @@ class DieselStockBanner extends StatelessWidget {
           ),
           if (!loading) ...[
             const SizedBox(height: Space.sm),
-            CoverChip(level: level),
+            CoverChip(level: level, fuel: state.fuel),
             const SizedBox(height: Space.md),
             // Days left, out of the dial's ten.
             GlowBar(fraction: fill, colors: [tone.from, tone.to], glow: tone.glow, onPanel: true, height: 8),
@@ -469,6 +475,7 @@ class DieselStockBanner extends StatelessWidget {
                 daysOfCover: state.daysOfCover,
                 windowDays: state.coverWindowDays,
                 today: state.today,
+                fuel: state.fuel,
               )),
               style: const TextStyle(
                   fontSize: 12.5,
@@ -532,7 +539,7 @@ class MachineUseCard extends StatelessWidget {
           GlowBar(fraction: share, colors: [tone.from, tone.to]),
           const SizedBox(height: Space.xs),
           Text(
-            '${use.fills} fill${use.fills == 1 ? '' : 's'} · ${(share * 100).round()}% of the diesel issued'
+            '${use.fills} fill${use.fills == 1 ? '' : 's'} · ${(share * 100).round()}% of the ${use.fuelType} issued'
             '${use.hired && use.ownerName != null ? ' · ${use.ownerName}' : ''}',
             style: theme.textTheme.labelSmall,
           ),

@@ -227,3 +227,30 @@ describe('monthlyReport', () => {
     expect(r.purchases.map(p => p.supplier)).toEqual(['HFS Hazratbal', 'Hazratbal Filling Station (renamed)'])
   })
 })
+
+describe('the petrol report', () => {
+  const petrolMachines: MachineInput[] = [...machines, { id: 'vib', name: 'Needle vibrator', ownership: 'owned', fuelType: 'petrol', meterUnit: 'hours' }]
+  const petrol: ReportEntry[] = [
+    ...entries,
+    { id: 'pr1', entryType: 'receipt', fuelType: 'petrol', date: '2026-11-05', litres: 40, rate: 103.5, amount: 4140, billNo: null, supplierId: null, supplier: 'Cash', createdAt: '2026-11-05T08:00:00Z' },
+    { id: 'pi1', entryType: 'issue', fuelType: 'petrol', date: '2026-11-06', litres: 5, machineId: 'vib', meterReading: null, createdAt: '2026-11-06T10:00:00Z' },
+  ]
+
+  it('reads petrol alone, with no diesel in any figure and no pump statement', () => {
+    const r = monthlyReport({ month: '2026-11', today: '2026-12-16', entries: petrol, machines: petrolMachines, fuel: 'petrol', logbookUse: new Map(), previousLogbookUse: new Map(), pump: null })
+    expect(r.fuel).toBe('petrol')
+    expect(r.purchases.map(p => [p.litres, p.amount, p.supplier])).toEqual([[40, 4140, 'Cash']])
+    expect(r.machines.map(m => [m.name, m.litres])).toEqual([['Needle vibrator', 5]])
+    expect(r.daily.find(d => d.date === '2026-11-06')).toMatchObject({ issued: 5, balance: 35 })
+    expect(r.rates).toMatchObject({ average: 103.5 })
+    expect(r.pump).toBeNull()
+  })
+
+  it('leaves the diesel report as it was', () => {
+    const r = monthlyReport({ month: '2026-11', today: '2026-12-16', entries: petrol, machines: petrolMachines, logbookUse: new Map(), previousLogbookUse: new Map(), pump: null })
+    expect(r.fuel).toBe('diesel')
+    expect(r.purchases.every(p => p.supplier !== 'Cash')).toBe(true)
+    expect(r.machines.some(m => m.name === 'Needle vibrator')).toBe(false)
+  })
+})
+

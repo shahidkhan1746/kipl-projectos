@@ -8,9 +8,9 @@ import { toast } from '@/lib/notify'
 import { projectsApi } from '@/api/projects.api'
 import { fuelApi } from '@/api/fuel.api'
 import { PAYMENT_MODES } from '@/api/fuel.api'
-import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, MachineUse, Ownership, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
+import type { FuelEntryType, FuelEntryWrite, FuelMachine, FuelMachineWrite, FuelRegister, FuelRow, FuelSupplier, FuelType, MachineUse, Ownership, PaymentMode, PumpAccount, PumpLine } from '@/api/fuel.api'
 import { localToday } from '../assets/assetHelpers'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, GENERATOR, joinHours, meterKind, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, ENTRY_LABEL, FUEL_WORDS, fuelView, litres, monthLabel, monthRange, perLitre, PUMP_KIND_LABEL, pumpStatusText, registerCsv, registerFileName, renderRegisterPdf, GENERATOR, joinHours, meterKind, meterText, rowParty, rupees, shortDate, splitHours, staffLine } from './dieselRegister'
 import type { CoverLevel } from './dieselRegister'
 import { AdvanceTrend, StockGauge, StockTrend } from './DieselCharts'
 import './DieselRegister.css'
@@ -23,18 +23,26 @@ const PAY = ['super_admin', 'admin', 'project_manager', 'accounts', 'accountant'
 function message(error: unknown) {
   const e = error as { response?: { data?: { message?: string | string[] } } }
   const m = e?.response?.data?.message
-  return Array.isArray(m) ? m.join('. ') : m || 'The diesel register could not be reached. Try again.'
+  return Array.isArray(m) ? m.join('. ') : m || 'The fuel register could not be reached. Try again.'
 }
 
+/** The supplier's price for this fuel: petrol is never priced at the diesel rate. */
+const priceOf = (x: FuelSupplier | null | undefined, fuel: FuelType) => (x ? (fuel === 'petrol' ? x.petrolRate ?? null : x.rate) : null)
+
 /** What the month's issues cost, and how much of them that covers: a partial figure must not read as the whole. */
-function issuedCostText(reg: FuelRegister) {
-  const t = reg.summary.totals.diesel
+function issuedCostText(reg: FuelRegister, fuel: FuelType) {
+  const t = reg.summary.totals[fuel]
   if (!t.issuedCost) return t.issued ? 'Cost needs purchase rates' : 'Nothing issued'
   if (t.issuedPricedLitres >= t.issued) return `${rupees(t.issuedCost)} at the average rate`
   return `${rupees(t.issuedCost)} for ${litres(t.issuedPricedLitres)}; the rest needs rates`
 }
 
-export function DieselRegister({ projectId, role, userName }: { projectId: string; role: string; userName: string }) {
+/**
+ * The diesel register, or the petrol register: one design, one ledger on the
+ * server, each register showing its own fuel (fuelView).
+ */
+export function DieselRegister({ projectId, role, userName, fuel = 'diesel' }: { projectId: string; role: string; userName: string; fuel?: FuelType }) {
+  const F = FUEL_WORDS[fuel]
   const qc = useQueryClient()
   const navigate = useNavigate()
   const today = localToday()
@@ -53,25 +61,28 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
   const query = useQuery({ queryKey: ['fuel-register', projectId, from, to], queryFn: () => fuelApi.register(projectId, from, to).then(r => r.data) })
   const project = useQuery({ queryKey: ['project', projectId], queryFn: () => projectsApi.get(projectId).then(r => r.data as { name?: string }), staleTime: 10 * 60_000 })
   const refresh = () => qc.invalidateQueries({ queryKey: ['fuel-register', projectId] })
-  const reg = query.data
+  const all = query.data
+  const reg = useMemo(() => (all ? fuelView(all, fuel) : undefined), [all, fuel])
   const machines = useMemo(() => new Map((reg?.machines ?? []).map(m => [m.id, m])), [reg])
-  const hasPetrol = !!reg && (reg.machines.some(m => m.fuelType === 'petrol') || reg.entries.some(e => e.fuelType === 'petrol') || reg.summary.stock.petrol.now !== 0)
+  // The diesel register mentions petrol in stock, with its own register a click away.
+  const hasPetrol = fuel === 'diesel' && !!all && (all.machines.some(m => m.fuelType === 'petrol') || all.entries.some(e => e.fuelType === 'petrol') || all.summary.stock.petrol.now !== 0)
+  const pumpSupplier = all?.suppliers.find(x => x.isDefault && x.active) ?? null
 
   const download = (kind: 'pdf' | 'csv') => {
     if (!reg) return
     if (kind === 'pdf') {
-      renderRegisterPdf(reg, { projectName: project.data?.name || 'Dal Lake Sewerage Scheme', month, generatedBy: userName || undefined }).save(registerFileName(month, 'pdf'))
+      renderRegisterPdf(reg, { projectName: project.data?.name || 'Dal Lake Sewerage Scheme', month, generatedBy: userName || undefined, fuel }).save(registerFileName(month, 'pdf', fuel))
       return
     }
     const url = URL.createObjectURL(new Blob(['﻿', registerCsv(reg)], { type: 'text/csv;charset=utf-8' }))
-    const a = document.createElement('a'); a.href = url; a.download = registerFileName(month, 'csv'); a.click()
+    const a = document.createElement('a'); a.href = url; a.download = registerFileName(month, 'csv', fuel); a.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const cover = reg?.summary.cover?.diesel ?? { dailyAverage: null, daysOfCover: null, windowDays: 0 }
+  const cover = reg?.summary.cover?.[fuel] ?? { dailyAverage: null, daysOfCover: null, windowDays: 0 }
   const level = coverLevel(cover.daysOfCover)
   const hiredLitres = reg?.summary.hiredOwners.reduce((sum, o) => sum + o.litres, 0) ?? 0
-  const monthIssued = reg?.summary.totals.diesel.issued ?? 0
+  const monthIssued = reg?.summary.totals[fuel].issued ?? 0
   const monthName = monthLabel(month).split(' ')[0]
 
   return <section className="dz">
@@ -79,46 +90,47 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
       <label className="dz-month"><span>Month</span><input type="month" value={month} max={today.slice(0, 7)} onChange={e => e.target.value && setMonth(e.target.value)} /></label>
       <div className="dz-actions">
         {canRecord && <>
-          <button className="dz-primary" onClick={() => setForm({ kind: 'issue' })}><ArrowUp size={16} weight="bold" />Issue diesel</button>
-          <button className="dz-success" onClick={() => setForm({ kind: 'receipt' })}><ShoppingCart size={16} weight="bold" />Purchase diesel</button>
+          <button className="dz-primary" onClick={() => setForm({ kind: 'issue' })}><ArrowUp size={16} weight="bold" />Issue {F.lower}</button>
+          <button className="dz-success" onClick={() => setForm({ kind: 'receipt' })}><ShoppingCart size={16} weight="bold" />Purchase {F.lower}</button>
           <button onClick={() => setForm({ kind: 'adjustment' })}><Scales size={16} />Stock check</button>
         </>}
         {canManage && <button onClick={() => setMachinesOpen(true)}><Truck size={16} />Machines</button>}
-        <button onClick={() => navigate(`/reports/diesel?month=${month}`)}><ChartLineUp size={16} />Monthly report</button>
+        {fuel === 'petrol' && canPay && pumpSupplier && <button onClick={() => setRating(true)}><GasPump size={16} />Pump petrol price</button>}
+        <button onClick={() => navigate(`/reports/${fuel}?month=${month}`)}><ChartLineUp size={16} />Monthly report</button>
         <button onClick={() => download('pdf')} disabled={!reg}><FilePdf size={16} />PDF</button>
         <button onClick={() => download('csv')} disabled={!reg}><DownloadSimple size={16} />Excel</button>
       </div>
     </div>
 
     {query.isError && <div className="dz-error" role="alert">{message(query.error)} <button onClick={() => query.refetch()}>Retry</button></div>}
-    {query.isPending && <div className="dz-hero dz-hero-loading" role="status"><span className="dz-spinner" />Loading the diesel register…</div>}
+    {query.isPending && <div className="dz-hero dz-hero-loading" role="status"><span className="dz-spinner" />Loading the {F.lower} register…</div>}
 
     {reg && <>
       <div className="dz-hero">
         <span className="dz-orb dz-orb-a" aria-hidden="true" /><span className="dz-orb dz-orb-b" aria-hidden="true" /><span className="dz-orb dz-orb-c" aria-hidden="true" />
         <div className="dz-glass dz-gauge-card">
           <div className="dz-gauge-head">
-            <span className="dz-eyebrow"><GasPump size={14} weight="fill" />Diesel in stock</span>
-            <span className={`dz-level dz-level-${level}`}><span className="dz-level-dot" />{LEVEL_TEXT[level]}</span>
+            <span className="dz-eyebrow"><GasPump size={14} weight="fill" />{F.name} in stock</span>
+            <span className={`dz-level dz-level-${level}`}><span className="dz-level-dot" />{level === 'low' ? `Buy ${F.lower} now` : LEVEL_TEXT[level]}</span>
           </div>
-          <StockGauge litres={reg.summary.stock.diesel.now} days={cover.daysOfCover} dailyAverage={cover.dailyAverage} />
+          <StockGauge litres={reg.summary.stock[fuel].now} days={cover.daysOfCover} dailyAverage={cover.dailyAverage} fuel={fuel} />
           <p className="dz-cover-text">{coverText(cover, reg.today)}</p>
         </div>
         <div className="dz-hero-side">
           <div className="dz-hero-title">
             <span className="dz-eyebrow">{monthLabel(month)}</span>
-            <h2>Diesel register</h2>
-            <p>{litres(reg.summary.stock.diesel.opening)} brought forward, {litres(reg.summary.stock.diesel.closing)} at the end of the period{reg.summary.totals.diesel.adjusted ? `, adjusted by ${litres(reg.summary.totals.diesel.adjusted)}` : ''}.</p>
+            <h2>{F.name} register</h2>
+            <p>{litres(reg.summary.stock[fuel].opening)} brought forward, {litres(reg.summary.stock[fuel].closing)} at the end of the period{reg.summary.totals[fuel].adjusted ? `, adjusted by ${litres(reg.summary.totals[fuel].adjusted)}` : ''}.</p>
           </div>
           <div className="dz-stats">
-            <HeroStat tone="green" icon={<ShoppingCart size={18} weight="duotone" />} label="Purchased" value={litres(reg.summary.totals.diesel.received)}
-              sub={reg.summary.totals.diesel.receivedAmount ? rupees(reg.summary.totals.diesel.receivedAmount) : 'No rate entered'} />
-            <HeroStat tone="amber" icon={<ArrowUp size={18} weight="duotone" />} label="Issued" value={litres(monthIssued)} sub={issuedCostText(reg)} />
+            <HeroStat tone="green" icon={<ShoppingCart size={18} weight="duotone" />} label="Purchased" value={litres(reg.summary.totals[fuel].received)}
+              sub={reg.summary.totals[fuel].receivedAmount ? rupees(reg.summary.totals[fuel].receivedAmount) : 'No rate entered'} />
+            <HeroStat tone="amber" icon={<ArrowUp size={18} weight="duotone" />} label="Issued" value={litres(monthIssued)} sub={issuedCostText(reg, fuel)} />
             <HeroStat tone="blue" icon={<Gauge size={18} weight="duotone" />} label="Average per day" value={cover.dailyAverage === null ? '—' : litres(cover.dailyAverage)}
               sub={cover.windowDays ? `Over the last ${cover.windowDays} day${cover.windowDays === 1 ? '' : 's'}` : 'Nothing recorded yet'} />
             <HeroStat tone="violet" icon={<Handshake size={18} weight="duotone" />} label="Into hired machines" value={litres(hiredLitres)}
               sub={reg.summary.hiredOwners.length ? reg.summary.hiredOwners.map(o => o.ownerName).join(', ') : 'None this month'} />
-            {hasPetrol && <HeroStat tone="cyan" icon={<Drop size={18} weight="duotone" />} label="Petrol in stock" value={litres(reg.summary.stock.petrol.now)} sub={`Issued in ${monthName}: ${litres(reg.summary.totals.petrol.issued)}`} />}
+            {hasPetrol && all && <HeroStat tone="cyan" icon={<Drop size={18} weight="duotone" />} label="Petrol in stock" value={litres(all.summary.stock.petrol.now)} sub={`Issued in ${monthName}: ${litres(all.summary.totals.petrol.issued)}. See the petrol register.`} />}
           </div>
         </div>
       </div>
@@ -128,11 +140,13 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
         <ul>{reg.summary.warnings.map((w, i) => <li key={i}>{describeWarning(w)}</li>)}</ul>
       </div>}
 
+      {fuel === 'petrol' && all?.pump && <p className="dz-footnote">Petrol bought from {all.pump.supplier.name} is drawn from the same advance as diesel; the pump account is in the diesel register. {pumpSupplier?.petrolRate ? `Petrol at the pump: ₹${perLitre(pumpSupplier.petrolRate)} a litre.` : 'Set the pump\'s petrol price to price petrol bought there.'}</p>}
+
       {reg.pump && <PumpPanel pump={reg.pump} projectId={projectId} canPay={canPay} onPay={() => setPaying(true)} onRate={() => setRating(true)} onVoid={setVoidingPump} onAttached={() => void refresh()} />}
 
       <div className="dz-panel dz-trend">
         <h2><ChartLineUp size={18} weight="duotone" />Stock through {monthName} <small>End-of-day balance, with each day&apos;s purchases and issues</small></h2>
-        <StockTrend days={dailySeries(reg)} />
+        <StockTrend days={dailySeries(reg, fuel)} />
       </div>
 
       <div className="dz-panel dz-panel-machines">
@@ -149,7 +163,7 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
         <div className="dz-scroll"><table className="dz-table dz-register">
           <thead><tr><th>Date</th><th>Entry</th><th>Machine / supplier</th><th>Operator</th><th className="dz-num">In</th><th className="dz-num">Out</th><th className="dz-num">Balance</th><th className="dz-num">Meter</th><th className="dz-num">₹</th><th>By</th>{canManage && <th />}</tr></thead>
           <tbody>
-            <tr className="dz-bf"><td colSpan={6}>Brought forward</td><td className="dz-num">{litres(reg.summary.stock.diesel.opening)}</td><td colSpan={canManage ? 4 : 3} /></tr>
+            <tr className="dz-bf"><td colSpan={6}>Brought forward</td><td className="dz-num">{litres(reg.summary.stock[fuel].opening)}</td><td colSpan={canManage ? 4 : 3} /></tr>
             {reg.entries.map(r => {
               const out = r.entryType === 'issue' || r.litres < 0
               return <tr key={r.id} className={`dz-row-${r.entryType}${r.balance < 0 ? ' dz-negative' : ''}`}>
@@ -169,22 +183,22 @@ export function DieselRegister({ projectId, role, userName }: { projectId: strin
                 </td>}
               </tr>
             })}
-            {!reg.entries.length && <tr><td colSpan={canManage ? 11 : 10} className="dz-empty-row">No diesel moved in {monthLabel(month)}.</td></tr>}
+            {!reg.entries.length && <tr><td colSpan={canManage ? 11 : 10} className="dz-empty-row">No {F.lower} moved in {monthLabel(month)}.</td></tr>}
           </tbody>
         </table></div>
         {reg.voided.length > 0 && <details className="dz-voided"><summary>{reg.voided.length} voided entr{reg.voided.length === 1 ? 'y' : 'ies'} this month</summary>
           <ul>{reg.voided.map(v => <li key={v.id}>{shortDate(v.date)} · {ENTRY_LABEL[v.entryType]} {litres(Math.abs(v.litres))} · voided by {v.voidedByName || 'the system'}: {v.voidReason}</li>)}</ul>
         </details>}
       </div>
-      <p className="dz-footnote">Diesel typed into a Fleet logbook entry is recorded here as an issue, so it is entered once. Costs use the average rate of the purchases entered so far; enter the rate on each purchase to get them. Days left are worked out from the litres issued per day over the last {cover.windowDays || 14} days.</p>
+      <p className="dz-footnote">{fuel === 'diesel' ? 'Diesel typed into a Fleet logbook entry is recorded here as an issue, so it is entered once.' : 'Petrol is entered here, not in the Fleet logbook, which records diesel.'} Costs use the average rate of the purchases entered so far; enter the rate on each purchase to get them. Days left are worked out from the litres issued per day over the last {cover.windowDays || 14} days.</p>
     </>}
 
-    {form && reg && <EntryForm key={form.row?.id ?? form.kind} kind={form.kind} row={form.row} reg={reg} projectId={projectId} today={today}
+    {form && reg && <EntryForm key={form.row?.id ?? form.kind} kind={form.kind} row={form.row} reg={reg} fuel={fuel} pump={all?.pump ?? null} projectId={projectId} today={today}
       onClose={() => setForm(null)} onSaved={() => { setForm(null); void refresh() }} />}
-    {machinesOpen && reg && <MachinesDialog machines={reg.machines} projectId={projectId} onClose={() => setMachinesOpen(false)} onSaved={() => void refresh()} />}
+    {machinesOpen && reg && <MachinesDialog machines={reg.machines.filter(m => m.fuelType === fuel)} fuel={fuel} projectId={projectId} onClose={() => setMachinesOpen(false)} onSaved={() => void refresh()} />}
     {voiding && <VoidDialog row={voiding} projectId={projectId} onClose={() => setVoiding(null)} onSaved={() => { setVoiding(null); void refresh() }} />}
     {paying && reg?.pump && <PaymentDialog pump={reg.pump} projectId={projectId} today={today} onClose={() => setPaying(false)} onSaved={() => { setPaying(false); void refresh() }} />}
-    {rating && reg?.pump && <RateDialog supplier={reg.suppliers.find(x => x.id === reg.pump!.supplier.id)!} projectId={projectId} onClose={() => setRating(false)} onSaved={() => { setRating(false); void refresh() }} />}
+    {rating && pumpSupplier && <RateDialog supplier={pumpSupplier} fuel={fuel} projectId={projectId} onClose={() => setRating(false)} onSaved={() => { setRating(false); void refresh() }} />}
     {voidingPump && <VoidPumpDialog line={voidingPump} projectId={projectId} onClose={() => setVoidingPump(null)} onSaved={() => { setVoidingPump(null); void refresh() }} />}
   </section>
 }
@@ -294,7 +308,7 @@ function PumpPanel({ pump, projectId, canPay, onPay, onRate, onVoid, onAttached 
       <div className="dz-pump-side">
       <div className="dz-pump-stats">
         <PumpStat icon={<Bank size={18} weight="duotone" />} tone="green" label="Paid to the pump" value={rupees(pump.paid)} sub={`${payments} payment${payments === 1 ? '' : 's'}`} />
-        <PumpStat icon={<Drop size={18} weight="duotone" />} tone="amber" label="Diesel taken" value={litres(pump.litresTaken)} sub={`Worth ${rupees(pump.taken)}`} />
+        <PumpStat icon={<Drop size={18} weight="duotone" />} tone="amber" label={pump.lines.some(l => l.fuelType === 'petrol') ? 'Fuel taken' : 'Diesel taken'} value={litres(pump.litresTaken)} sub={`Worth ${rupees(pump.taken)}`} />
         <PumpStat icon={<Receipt size={18} weight="duotone" />} tone="blue" label="Last payment" value={pump.lastPayment ? rupees(pump.lastPayment.amount) : '—'}
           sub={pump.lastPayment ? [shortDate(pump.lastPayment.date), pump.lastPayment.mode, pump.lastPayment.reference].filter(Boolean).join(' · ') : 'None yet'} />
       </div>
@@ -310,7 +324,7 @@ function PumpPanel({ pump, projectId, canPay, onPay, onRate, onVoid, onAttached 
       <tbody>
         {shown.map(l => <tr key={`${l.kind}-${l.id}`} className={`dz-pl-${l.kind}${l.balance < 0 ? ' dz-negative' : ''}`}>
           <td className="dz-nowrap">{shortDate(l.date)}</td>
-          <td><span className={`dz-kind dz-kind-pump-${l.kind}`}>{PUMP_KIND_LABEL[l.kind]}</span>{l.remarks && <small>{l.remarks}</small>}</td>
+          <td><span className={`dz-kind dz-kind-pump-${l.kind}`}>{PUMP_KIND_LABEL[l.kind]}</span>{l.fuelType === 'petrol' && <small>Petrol</small>}{l.remarks && <small>{l.remarks}</small>}</td>
           <td>{[l.mode, l.reference ? (l.kind === 'payment' ? l.reference : `Receipt ${l.reference}`) : null].filter(Boolean).join(' · ') || '—'}
             {l.receiptUrl
               ? <a className="dz-receipt-link" href={l.receiptUrl} target="_blank" rel="noopener noreferrer"><Receipt size={13} />{l.kind === 'payment' ? 'Bank receipt' : 'Slip'}</a>
@@ -387,14 +401,16 @@ function PaymentDialog({ pump, projectId, today, onClose, onSaved }: { pump: Pum
   </Modal>
 }
 
-function RateDialog({ supplier, projectId, onClose, onSaved }: { supplier: FuelSupplier; projectId: string; onClose: () => void; onSaved: () => void }) {
-  const [rate, setRate] = useState(supplier.rate !== null ? String(supplier.rate) : '')
+function RateDialog({ supplier, fuel = 'diesel', projectId, onClose, onSaved }: { supplier: FuelSupplier; fuel?: FuelType; projectId: string; onClose: () => void; onSaved: () => void }) {
+  const current = priceOf(supplier, fuel)
+  const [rate, setRate] = useState(current !== null ? String(current) : '')
   const value = Number(rate)
   const mutation = useMutation({
-    mutationFn: () => fuelApi.updateSupplier(supplier.id, { projectId, name: supplier.name, rate: value }),
-    onSuccess: () => { toast.success(`${supplier.name}: ₹${perLitre(value)} a litre from now`); onSaved() },
+    // Only this fuel's price is sent; the server keeps the other.
+    mutationFn: () => fuelApi.updateSupplier(supplier.id, { projectId, name: supplier.name, ...(fuel === 'petrol' ? { petrolRate: value } : { rate: value }) }),
+    onSuccess: () => { toast.success(`${supplier.name}: ${FUEL_WORDS[fuel].lower} at ₹${perLitre(value)} a litre from now`); onSaved() },
   })
-  return <Modal open title={`${supplier.name}: price per litre`} width={440} onClose={() => { if (!mutation.isPending) onClose() }}
+  return <Modal open title={`${supplier.name}: ${FUEL_WORDS[fuel].lower} price per litre`} width={440} onClose={() => { if (!mutation.isPending) onClose() }}
     footer={<div className="dz-form-footer"><button onClick={onClose} disabled={mutation.isPending}>Cancel</button><button className="dz-primary" disabled={!(value > 0) || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Saving…' : 'Save rate'}</button></div>}>
     <div className="dz-form">
       <label>Rate (₹ per litre) *<input inputMode="decimal" type="number" min="1" step="0.01" value={rate} onChange={e => setRate(e.target.value)} /></label>
@@ -419,10 +435,11 @@ function VoidPumpDialog({ line, projectId, onClose, onSaved }: { line: PumpLine;
 
 // ─── Forms ─────────────────────────────────────────────────────────────────
 
-const TITLES: Record<FuelEntryType, string> = { issue: 'Issue diesel to a machine', receipt: 'Record a diesel purchase', adjustment: 'Stock check' }
+const titleOf = (kind: FuelEntryType, fuel: FuelType) => ({ issue: `Issue ${fuel} to a machine`, receipt: `Record a ${fuel} purchase`, adjustment: `${FUEL_WORDS[fuel].name} stock check` })[kind]
 
-function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kind: FuelEntryType; row?: FuelRow; reg: FuelRegister; projectId: string; today: string; onClose: () => void; onSaved: () => void }) {
-  const active = reg.machines.filter(m => m.active || m.id === row?.machineId)
+function EntryForm({ kind, row, reg, fuel = 'diesel', pump, projectId, today, onClose, onSaved }: { kind: FuelEntryType; row?: FuelRow; reg: FuelRegister; fuel?: FuelType; pump?: PumpAccount | null; projectId: string; today: string; onClose: () => void; onSaved: () => void }) {
+  // Only the machines that burn this register's fuel.
+  const active = reg.machines.filter(m => m.fuelType === fuel && (m.active || m.id === row?.machineId))
   const [date, setDate] = useState(row?.date ?? today)
   const [machineId, setMachineId] = useState(row?.machineId ?? '')
   const machine = active.find(m => m.id === machineId)
@@ -436,16 +453,19 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const [meterMin, setMeterMin] = useState(startOnHours ? String(startOnHours.minutes) : '')
   const [noMeter, setNoMeter] = useState(!!row && kind === 'issue' && row.meterReading === null)
   // Purchases come from a listed supplier (the default pump unless changed), or one typed in.
+  // Petrol starts on "another supplier": it is often bought for cash, and goes
+  // on the pump's advance only when the pump is picked.
   const listed = reg.suppliers.filter(x => x.active || x.id === row?.supplierId)
-  const fallback = listed.find(x => x.isDefault)?.id ?? (listed[0]?.id ?? 'other')
+  const fallback = fuel === 'petrol' ? 'other' : listed.find(x => x.isDefault)?.id ?? (listed[0]?.id ?? 'other')
   const [supplierChoice, setSupplierChoice] = useState<string>(row ? (row.supplierId ?? (row.supplier ? 'other' : fallback)) : fallback)
   const chosen = listed.find(x => x.id === supplierChoice) ?? null
   const [supplier, setSupplier] = useState(row && !row.supplierId ? row.supplier ?? '' : '')
-  const [rate, setRate] = useState(row ? (row.rate !== null ? String(row.rate) : '') : kind === 'receipt' && listed.find(x => x.id === fallback)?.rate ? String(listed.find(x => x.id === fallback)!.rate) : '')
+  const startPrice = priceOf(listed.find(x => x.id === fallback), fuel)
+  const [rate, setRate] = useState(row ? (row.rate !== null ? String(row.rate) : '') : kind === 'receipt' && startPrice ? String(startPrice) : '')
   const pickSupplier = (id: string) => {
     const next = listed.find(x => x.id === id)
-    // Follow the supplier's price unless a different one was typed for this bill.
-    if (!row && (rate === '' || Number(rate) === chosen?.rate)) setRate(next?.rate ? String(next.rate) : '')
+    // Follow the supplier's price for this fuel unless a different one was typed for this bill.
+    if (!row && (rate === '' || Number(rate) === priceOf(chosen, fuel))) { const p = priceOf(next, fuel); setRate(p ? String(p) : '') }
     setSupplierChoice(id)
   }
   const [amount, setAmount] = useState(row?.amount !== null && row?.amount !== undefined ? String(row.amount) : '')
@@ -466,7 +486,8 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const mutation = useMutation({
     mutationFn: async () => {
       const body: FuelEntryWrite = {
-        projectId, entryType: kind, date, fuelType: machine?.fuelType ?? 'diesel',
+        // The register's fuel: a purchase has no machine to take it from.
+        projectId, entryType: kind, date, fuelType: machine?.fuelType ?? row?.fuelType ?? fuel,
         litres: kind === 'adjustment' && direction === 'less' ? -litresNum : litresNum,
         remarks: remarks.trim() || null,
         ...(kind === 'issue' ? { machineId, operator: operator.trim() || null, meterReading: noMeter || staffVehicle || meter === '' ? null : meterIs === 'hm' ? joinHours(Number(meter), minutesNum) : Number(meter) } : {}),
@@ -489,10 +510,11 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
   const blocked = !date || !(litresNum > 0) || (kind === 'issue' && (!machineId || meterMissing || (!noMeter && !staffVehicle && !!meterBad) || (noMeter && !staffVehicle && !remarks.trim()))) || (kind === 'adjustment' && !remarks.trim())
     || (kind === 'receipt' && !chosen && !supplier.trim())
   const billValue = amount ? Number(amount) : rate && qty ? Number(rate) * litresNum : null
-  const fromAdvance = kind === 'receipt' && chosen && reg.pump?.supplier.id === chosen.id ? reg.pump : null
+  const account = pump === undefined ? reg.pump : pump
+  const fromAdvance = kind === 'receipt' && chosen && account?.supplier.id === chosen.id ? account : null
   const advanceAfter = fromAdvance && billValue !== null ? fromAdvance.balance + (row?.supplierId === chosen?.id ? (row?.amount ?? 0) : 0) - billValue : null
 
-  return <Modal open title={row ? `Edit: ${TITLES[kind].toLowerCase()}` : TITLES[kind]} width={560} onClose={() => { if (!mutation.isPending) onClose() }}
+  return <Modal open title={row ? `Edit: ${titleOf(kind, fuel).toLowerCase()}` : titleOf(kind, fuel)} width={560} onClose={() => { if (!mutation.isPending) onClose() }}
     footer={<div className="dz-form-footer"><button type="button" onClick={onClose} disabled={mutation.isPending}>Cancel</button><button type="submit" form="dz-entry" className="dz-primary" disabled={blocked || mutation.isPending}>{mutation.isPending ? 'Saving…' : row ? 'Save changes' : 'Save'}</button></div>}>
     <form id="dz-entry" className="dz-form" onSubmit={e => { e.preventDefault(); if (!blocked) mutation.mutate() }}>
       {kind === 'issue' && <fieldset className="dz-machines" aria-label="Machine">
@@ -506,12 +528,13 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
           <strong>{m.name}</strong><small>{m.ownership === 'hired' ? `Hired · ${m.ownerName}` : m.ownership === 'staff' ? `Staff allowance · ${m.ownerName}` : `Own${m.operator ? ` · ${m.operator}` : ''}`}</small>
         </label>)}</div>
       </fieldset>}
+      {kind === 'issue' && active.length === 0 && <p className="dz-note dz-note-warn">No machine takes {fuel} yet. Add one under Machines, with its fuel set to {FUEL_WORDS[fuel].name}.</p>}
       <div className="dz-grid">
         <label>Date *<input type="date" required max={today} value={date} onChange={e => setDate(e.target.value)} /></label>
         {kind === 'adjustment' && <label>Stock found<select value={direction} onChange={e => setDirection(e.target.value as 'more' | 'less')}><option value="more">More than the register</option><option value="less">Less than the register</option></select></label>}
         <label>{kind === 'adjustment' ? 'By how many litres *' : 'Litres *'}<input inputMode="decimal" type="number" min="0.1" step="0.1" required value={qty} onChange={e => setQty(e.target.value)} /></label>
         {kind === 'issue' && <>
-          <label>Operator<input value={operator} maxLength={120} onChange={e => setOperator(e.target.value)} placeholder={machine?.operator ?? 'Who took the diesel'} /></label>
+          <label>Operator<input value={operator} maxLength={120} onChange={e => setOperator(e.target.value)} placeholder={machine?.operator ?? `Who took the ${fuel}`} /></label>
           {!staffVehicle && (meterIs === 'hm'
             ? <div className="dz-meter-hm">
                 <label>Run hours {noMeter ? '' : '*'}<input inputMode="numeric" type="number" min="0" step="1" value={meter} disabled={noMeter} onChange={e => setMeter(e.target.value)} placeholder="e.g. 1094" /></label>
@@ -540,8 +563,8 @@ function EntryForm({ kind, row, reg, projectId, today, onClose, onSaved }: { kin
         Paid from the advance with {fromAdvance.supplier.name}: {rupees(fromAdvance.balance)} left now
         {advanceAfter !== null ? (advanceAfter < 0 ? `, ${rupees(-advanceAfter)} short after this bill. The pump would be giving credit.` : `, ${rupees(advanceAfter)} after this bill.`) : '.'}
       </p>}
-      {kind === 'issue' && staffVehicle && <p className="dz-note">{machine.name} is {machine.ownerName}&apos;s own vehicle. This is diesel given to them as an allowance: it comes out of stock and is costed, but is listed apart from the machines. No meter reading is needed.</p>}
-      {kind === 'issue' && machine?.ownership === 'hired' && <p className="dz-note">{machine.name} is hired from {machine.ownerName}. This diesel will be listed against their machines for checking against their bill.</p>}
+      {kind === 'issue' && staffVehicle && <p className="dz-note">{machine.name} is {machine.ownerName}&apos;s own vehicle. This is {fuel} given to them as an allowance: it comes out of stock and is costed, but is listed apart from the machines. No meter reading is needed.</p>}
+      {kind === 'issue' && machine?.ownership === 'hired' && <p className="dz-note">{machine.name} is hired from {machine.ownerName}. This {fuel} will be listed against their machines for checking against their bill.</p>}
       {mutation.isError && <div className="dz-error" role="alert">{message(mutation.error)}</div>}
     </form>
   </Modal>
@@ -560,13 +583,13 @@ function VoidDialog({ row, projectId, onClose, onSaved }: { row: FuelRow; projec
   </Modal>
 }
 
-const BLANK_MACHINE = (projectId: string): FuelMachineWrite => ({ projectId, name: '', kind: '', ownership: 'owned', ownerName: '', operator: '', fuelType: 'diesel', meterUnit: 'hours', meterMinutes: false, logbookNames: '', active: true })
+const BLANK_MACHINE = (projectId: string, fuel: FuelType = 'diesel'): FuelMachineWrite => ({ projectId, name: '', kind: '', ownership: 'owned', ownerName: '', operator: '', fuelType: fuel, meterUnit: 'hours', meterMinutes: false, logbookNames: '', active: true })
 
 /** Road vehicles run on an odometer; plant (tractors included) on an hour meter. */
 const ROAD_VEHICLE = /\b(tippers?|dumpers?|trucks?|tankers?|cars?|jeeps?|pick-?ups?|bolero|bikes?|scooty|scooters?)\b/i
 const METER_CHOICE = { hours: { meterUnit: 'hours', meterMinutes: false }, hm: { meterUnit: 'hours', meterMinutes: true }, km: { meterUnit: 'km', meterMinutes: false } } as const
 
-function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: FuelMachine[]; projectId: string; onClose: () => void; onSaved: () => void }) {
+function MachinesDialog({ machines, fuel = 'diesel', projectId, onClose, onSaved }: { machines: FuelMachine[]; fuel?: FuelType; projectId: string; onClose: () => void; onSaved: () => void }) {
   const [editing, setEditing] = useState<{ id: string | null; values: FuelMachineWrite; meterChosen?: boolean } | null>(null)
   const set = <K extends keyof FuelMachineWrite>(k: K, v: FuelMachineWrite[K]) => setEditing(e => {
     if (!e) return e
@@ -589,10 +612,10 @@ function MachinesDialog({ machines, projectId, onClose, onSaved }: { machines: F
     onSuccess: () => { toast.success('Machine saved'); setEditing(null); onSaved() },
   })
   const v = editing?.values
-  return <Modal open title={editing ? (editing.id ? `Edit ${editing.values.name}` : 'Add a machine') : 'Machines that take diesel'} width={620} onClose={() => { if (!mutation.isPending) onClose() }}
+  return <Modal open title={editing ? (editing.id ? `Edit ${editing.values.name}` : 'Add a machine') : `Machines that take ${fuel}`} width={620} onClose={() => { if (!mutation.isPending) onClose() }}
     footer={editing
       ? <div className="dz-form-footer"><button onClick={() => setEditing(null)} disabled={mutation.isPending}>Back</button><button className="dz-primary" disabled={!v?.name.trim() || (v.ownership !== 'owned' && !v.ownerName?.trim()) || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Saving…' : 'Save machine'}</button></div>
-      : <div className="dz-form-footer"><button onClick={onClose}>Close</button><button className="dz-primary" onClick={() => setEditing({ id: null, values: BLANK_MACHINE(projectId) })}><Plus size={15} />Add machine</button></div>}>
+      : <div className="dz-form-footer"><button onClick={onClose}>Close</button><button className="dz-primary" onClick={() => setEditing({ id: null, values: BLANK_MACHINE(projectId, fuel) })}><Plus size={15} />Add machine</button></div>}>
     {!editing ? <ul className="dz-machine-list">{machines.map(m => <li key={m.id} className={m.active ? '' : 'is-off'}>
       <div><strong>{m.name}</strong><small>{[m.ownership === 'hired' ? `Hired from ${m.ownerName}` : m.ownership === 'staff' ? `${m.ownerName}'s own vehicle (staff allowance)` : 'Own', m.operator && `Operator ${m.operator}`, m.fuelType === 'petrol' ? 'Petrol' : 'Diesel', { km: 'Odometer', hm: 'Hour meter in hours and minutes', hours: 'Hour meter' }[meterKind(m)], !m.active && 'No longer on site'].filter(Boolean).join(' · ')}</small>
         {m.logbookNames && <small>Logbook names: {m.logbookNames}</small>}</div>

@@ -60,6 +60,12 @@ class MoreScreen extends ConsumerWidget {
             subtitle: 'Stock, purchases and issues to machines',
             route: '/diesel',
           ),
+          const _Destination(
+            icon: Icons.local_gas_station,
+            title: 'Petrol register',
+            subtitle: 'Petrol for vibrators, small plant and vehicles',
+            route: '/petrol',
+          ),
 
           const _GroupHeader('Quality'),
           const _Destination(

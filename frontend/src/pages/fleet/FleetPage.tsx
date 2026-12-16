@@ -65,8 +65,12 @@ export default function FleetPage() {
   const canLogbook = LOGBOOK_ROLES.includes(authUser?.role ?? '')
   // Logbook or diesel register, kept in the address so a refresh or a shared link opens the same view.
   const [params, setParams] = useSearchParams()
-  const view: 'logbook' | 'diesel' = !canLogbook || params.get('view') === 'diesel' ? 'diesel' : 'logbook'
-  const showView = (v: 'logbook' | 'diesel') => setParams(p => { const q = new URLSearchParams(p); if (v === 'diesel') q.set('view', 'diesel'); else q.delete('view'); return q })
+  const asked = params.get('view')
+  const view: 'logbook' | 'diesel' | 'petrol' = asked === 'petrol' ? 'petrol' : !canLogbook || asked === 'diesel' ? 'diesel' : 'logbook'
+  const showView = (v: 'logbook' | 'diesel' | 'petrol') => setParams(p => { const q = new URLSearchParams(p); if (v === 'logbook') q.delete('view'); else q.set('view', v); return q })
+  // Accounts see the fuel registers without the logbook.
+  const views = ([['logbook', 'Logbook', <Wrench key="w" size={15}/>], ['diesel', 'Diesel register', <GasPump key="g" size={15}/>], ['petrol', 'Petrol register', <GasPump key="p" size={15} weight="duotone"/>]] as const)
+    .filter(([v]) => v !== 'logbook' || canLogbook)
   const qc = useQueryClient()
   const [tab, setTab] = useState<'vehicle'|'plant'>('vehicle')
   const [showForm, setShowForm] = useState(false)
@@ -271,7 +275,7 @@ export default function FleetPage() {
             Fleet & Plant Log
           </h1>
           <p style={{ fontSize:13, color:C.text3, margin:0 }}>
-            {view === 'diesel' ? 'Diesel bought, issued to each machine, and what is left in stock' : 'Vehicle logbook + Equipment hour meter tracker · Daily operator reports'}
+            {view === 'diesel' ? 'Diesel bought, issued to each machine, and what is left in stock' : view === 'petrol' ? 'Petrol bought, issued to each machine or vehicle, and what is left in stock' : 'Vehicle logbook + Equipment hour meter tracker · Daily operator reports'}
           </p>
         </div>
         {view === 'logbook' && <button onClick={() => openNew()}
@@ -282,9 +286,9 @@ export default function FleetPage() {
         </button>}
       </div>
 
-      {/* Logbook | Diesel register */}
-      {canLogbook && <div role="group" aria-label="Fleet view" style={{ display:'inline-flex', alignSelf:'flex-start', background:C.bg, border:`1.5px solid ${C.border}`, borderRadius:12, padding:4, gap:4 }}>
-        {([['logbook', 'Logbook', <Wrench key="w" size={15}/>], ['diesel', 'Diesel register', <GasPump key="g" size={15}/>]] as const).map(([v, label, icon]) => (
+      {/* Logbook | Diesel register | Petrol register */}
+      {<div role="group" aria-label="Fleet view" style={{ display:'inline-flex', alignSelf:'flex-start', flexWrap:'wrap', background:C.bg, border:`1.5px solid ${C.border}`, borderRadius:12, padding:4, gap:4 }}>
+        {views.map(([v, label, icon]) => (
           <button key={v} aria-pressed={view === v} onClick={() => showView(v)}
             style={{ display:'flex', alignItems:'center', gap:7, padding:'8px 16px', borderRadius:9, border:'none', cursor:'pointer', fontSize:13,
               fontWeight: view === v ? 700 : 500, background: view === v ? '#fff' : 'transparent', color: view === v ? C.blue : C.text2,
@@ -294,10 +298,10 @@ export default function FleetPage() {
         ))}
       </div>}
 
-      {view === 'diesel' ? (
+      {view !== 'logbook' ? (
         activeProjectId
-          ? <DieselRegister projectId={activeProjectId} role={authUser?.role ?? ''} userName={authUser?.name ?? ''} />
-          : <p style={{ fontSize:13, color:C.text3 }}>Select a project to open its diesel register.</p>
+          ? <DieselRegister key={view} fuel={view} projectId={activeProjectId} role={authUser?.role ?? ''} userName={authUser?.name ?? ''} />
+          : <p style={{ fontSize:13, color:C.text3 }}>Select a project to open its {view} register.</p>
       ) : <>
 
       {/* Stats KPI Cards */}

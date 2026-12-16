@@ -58,9 +58,27 @@ export interface Finding { tone: Tone; text: string }
  * machines burning worse, spend and rates against last month, gaps in the
  * data behind it all.
  */
+/** The register's warnings about this report's fuel only: the server's summary covers both. */
+export function fuelGaps(r: MonthlyReport): FuelWarning[] {
+  const fuel = r.fuel ?? 'diesel'
+  const fuelOf = new Map(r.summary.machines.map(m => [m.machineId, m.fuelType]))
+  return r.summary.warnings.flatMap((w): FuelWarning[] => {
+    switch (w.kind) {
+      case 'negative_stock': case 'unpriced_receipts': return w.fuelType === fuel ? [w] : []
+      case 'meter_backwards': return (fuelOf.get(w.machineId) ?? 'diesel') === fuel ? [w] : []
+      case 'no_meter': {
+        const mine = w.machines.filter(m => (fuelOf.get(m.machineId) ?? 'diesel') === fuel)
+        return mine.length ? [{ ...w, machines: mine }] : []
+      }
+      // The Fleet logbook records diesel.
+      case 'unlisted_machine': return fuel === 'diesel' ? [w] : []
+    }
+  })
+}
+
 export function findings(r: MonthlyReport): Finding[] {
   const out: Finding[] = []
-  const t = r.summary.totals.diesel
+  const t = r.summary.totals[r.fuel ?? 'diesel']
   const prev = r.previous
   // Machines' rates (L/hr, km/L) compare with the whole of last month; totals
   // with the same span of it.
@@ -127,7 +145,7 @@ export function findings(r: MonthlyReport): Finding[] {
     })
   }
 
-  const gaps = r.summary.warnings.length
+  const gaps = fuelGaps(r).length
   if (gaps) {
     out.push({
       tone: 'warn',

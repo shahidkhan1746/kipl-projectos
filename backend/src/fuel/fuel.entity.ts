@@ -111,6 +111,8 @@ export class FuelSupplier extends BaseEntity {
   @Column({ type: 'varchar', length: 160 }) name: string
   /** Rupees per litre of diesel now. Changes when the pump's price does. */
   @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true }) rate: number | null
+  /** Rupees per litre of petrol now (2026-12-16d-fuel-petrol-rate.sql). */
+  @Column({ name: 'petrol_rate', type: 'decimal', precision: 10, scale: 2, nullable: true }) petrolRate: number | null
   @Column({ name: 'is_default', type: 'boolean', default: false }) isDefault: boolean
   @Column({ type: 'boolean', default: true }) active: boolean
 }

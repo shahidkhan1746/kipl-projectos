@@ -87,6 +87,9 @@ class FuelEntryRow {
   final String? recordedBy;
   final bool fromLogbook;
 
+  /// 'diesel' or 'petrol'.
+  final String fuelType;
+
   const FuelEntryRow({
     required this.id,
     required this.entryType,
@@ -101,6 +104,7 @@ class FuelEntryRow {
     this.remarks,
     this.recordedBy,
     this.fromLogbook = false,
+    this.fuelType = 'diesel',
   });
 
   bool get isIssue => entryType == 'issue';
@@ -120,6 +124,7 @@ class FuelEntryRow {
         remarks: json['remarks'] as String?,
         recordedBy: json['recordedByName'] as String?,
         fromLogbook: json['fleetLogId'] != null,
+        fuelType: json['fuelType'] as String? ?? 'diesel',
       );
 }
 
@@ -138,11 +143,19 @@ class MachineUse {
   final String rateBasis;
   final String unit;
 
+  /// 'diesel' or 'petrol'.
+  final String fuelType;
+
+  /// The staff member's name, or the operator's when the owner is not named.
+  final String? operator;
+
   const MachineUse({
     required this.machineId,
     required this.name,
     this.hired = false,
     this.staff = false,
+    this.fuelType = 'diesel',
+    this.operator,
     this.ownerName,
     required this.litres,
     required this.fills,
@@ -169,6 +182,8 @@ class MachineUse {
       hired: json['ownership'] == 'hired',
       staff: json['ownership'] == 'staff',
       ownerName: json['ownerName'] as String?,
+      fuelType: json['fuelType'] as String? ?? 'diesel',
+      operator: json['operator'] as String?,
       litres: jsonDouble(json['litres']) ?? 0,
       fills: fills,
       rate: meter ?? logbook,
@@ -274,6 +289,9 @@ String pumpStatusText(PumpSummary pump) {
 }
 
 class DieselState {
+  /// Which register: 'diesel' or 'petrol'. One ledger on the server; each
+  /// register shows its own fuel.
+  final String fuel;
   final bool isLoading;
   final bool isSubmitting;
   final List<FuelMachine> machines;
@@ -306,6 +324,7 @@ class DieselState {
   final String? error;
 
   const DieselState({
+    this.fuel = 'diesel',
     this.isLoading = false,
     this.isSubmitting = false,
     this.machines = const [],
@@ -356,6 +375,7 @@ class DieselState {
     String? error,
   }) =>
       DieselState(
+        fuel: fuel,
         isLoading: isLoading ?? this.isLoading,
         isSubmitting: isSubmitting ?? this.isSubmitting,
         machines: machines ?? this.machines,
@@ -440,8 +460,8 @@ CoverLevel coverLevel(double? days) {
   return days < 4 ? CoverLevel.watch : CoverLevel.good;
 }
 
-String coverLevelLabel(CoverLevel level) => switch (level) {
-      CoverLevel.low => 'Buy diesel now',
+String coverLevelLabel(CoverLevel level, {String fuel = 'diesel'}) => switch (level) {
+      CoverLevel.low => 'Buy $fuel now',
       CoverLevel.watch => 'Running low',
       CoverLevel.good => 'Healthy',
       CoverLevel.unknown => 'No recent issues',
@@ -454,10 +474,10 @@ const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 
 /// "About 1.7 days at 180 L a day: runs out around 25 Nov", or why there is
 /// no estimate. Worded as the website words it.
-String coverText({double? dailyAverage, double? daysOfCover, int windowDays = 0, String? today}) {
+String coverText({double? dailyAverage, double? daysOfCover, int windowDays = 0, String? today, String fuel = 'diesel'}) {
   if (dailyAverage == null || daysOfCover == null) {
     return windowDays > 0
-        ? 'No diesel issued in the last $windowDays days, so no rate to go on'
+        ? 'No $fuel issued in the last $windowDays days, so no rate to go on'
         : 'Nothing recorded yet';
   }
   final days = '${_plain(daysOfCover)} day${daysOfCover == 1 ? '' : 's'}';
@@ -468,8 +488,24 @@ String coverText({double? dailyAverage, double? daysOfCover, int windowDays = 0,
       'runs out around ${runOut.day} ${_months[runOut.month - 1]}';
 }
 
+/// The register's warnings about one fuel: the server's summary covers both.
+/// Stock and pricing warnings carry their fuel; machine ones go by the machine's.
+List describeFor(List raw, String fuel, Map<String, String> fuelOfMachine) => [
+      for (final w in raw.whereType<Map<String, dynamic>>())
+        if (switch (w['kind']) {
+          'negative_stock' || 'unpriced_receipts' => (w['fuelType'] ?? 'diesel') == fuel,
+          'meter_backwards' => (fuelOfMachine[w['machineId']] ?? 'diesel') == fuel,
+          'unlisted_machine' => fuel == 'diesel',
+          _ => true,
+        })
+          if (w['kind'] == 'no_meter')
+            {...w, 'machines': [for (final m in (w['machines'] as List? ?? [])) if ((fuelOfMachine[(m as Map)['machineId']] ?? 'diesel') == fuel) m]}
+          else
+            w,
+    ].where((w) => (w as Map)['kind'] != 'no_meter' || (w['machines'] as List).isNotEmpty).toList();
+
 /// The register's warnings, in words, from the summary the API sends.
-List<String> describeWarnings(List raw) => [
+List<String> describeWarnings(List raw, {String fuel = 'diesel'}) => [
       for (final w in raw.whereType<Map<String, dynamic>>())
         switch (w['kind']) {
           'negative_stock' =>
@@ -480,7 +516,7 @@ List<String> describeWarnings(List raw) => [
             '${w['name']}: meter reads ${meterLabel(jsonDouble(w['reading']) ?? 0, km: w['meterUnit'] == 'km', minutes: w['meterMinutes'] as bool? ?? readsLikeGenerator('${w['name']}'))} on ${w['date']}, '
                 'lower than ${meterLabel(jsonDouble(w['previous']) ?? 0, km: w['meterUnit'] == 'km', minutes: w['meterMinutes'] as bool? ?? readsLikeGenerator('${w['name']}'))} before it.',
           'unpriced_receipts' =>
-            '${w['count']} purchase${w['count'] == 1 ? '' : 's'} this month (${litresLabel(jsonDouble(w['litres']) ?? 0)}) without a rate. Enter the rate on the website so the diesel can be costed.',
+            '${w['count']} purchase${w['count'] == 1 ? '' : 's'} this month (${litresLabel(jsonDouble(w['litres']) ?? 0)}) without a rate. Enter the rate on the website so the $fuel can be costed.',
           'unlisted_machine' =>
             '${litresLabel(jsonDouble(w['litres']) ?? 0)} went to "${w['logbookMachine']}", which is not on the machine list.',
           _ => 'Check the register.',
@@ -488,44 +524,51 @@ List<String> describeWarnings(List raw) => [
     ];
 
 /// The API's register (GET /fuel) as the screen's state.
-DieselState parseRegister(Map<String, dynamic> data) {
+DieselState parseRegister(Map<String, dynamic> data, {String fuel = 'diesel'}) {
   final summary = data['summary'] as Map<String, dynamic>? ?? {};
-  final stock = (summary['stock'] as Map?)?['diesel'] as Map? ?? {};
-  final totals = (summary['totals'] as Map?)?['diesel'] as Map? ?? {};
-  final cover = (summary['cover'] as Map?)?['diesel'] as Map? ?? {};
+  final stock = (summary['stock'] as Map?)?[fuel] as Map? ?? {};
+  final totals = (summary['totals'] as Map?)?[fuel] as Map? ?? {};
+  final cover = (summary['cover'] as Map?)?[fuel] as Map? ?? {};
+  final machines = [
+    for (final m in (data['machines'] as List? ?? [])) FuelMachine.fromJson(m as Map<String, dynamic>),
+  ];
+  final fuelOfMachine = {for (final m in machines) m.id: m.fuelType};
+  final uses = [
+    for (final m in (summary['machines'] as List? ?? [])) MachineUse.fromJson(m as Map<String, dynamic>),
+  ].where((u) => u.fuelType == fuel).toList();
+  // The server totals hire firms and staff per fuel; a line with no fuel is
+  // from before petrol had a register, and is diesel.
+  bool ofFuel(Object? x) => x is Map && (x['fuelType'] ?? 'diesel') == fuel;
   return DieselState(
-    machines: [
-      for (final m in (data['machines'] as List? ?? []))
-        FuelMachine.fromJson(m as Map<String, dynamic>),
-    ],
+    fuel: fuel,
+    // Every machine: an issue picks from this fuel's own, but old entries name others.
+    machines: machines,
     // Newest first on a phone: the last fill is what people look for.
     entries: [
       for (final e in (data['entries'] as List? ?? []).reversed)
-        FuelEntryRow.fromJson(e as Map<String, dynamic>),
+        if ((e as Map)['fuelType'] == null || e['fuelType'] == fuel) FuelEntryRow.fromJson(e as Map<String, dynamic>),
     ],
-    machineUse: [
-      for (final m in (summary['machines'] as List? ?? []))
-        MachineUse.fromJson(m as Map<String, dynamic>),
-    ],
+    machineUse: uses,
     stockNow: jsonDouble(stock['now']) ?? 0,
     openingStock: jsonDouble(stock['opening']) ?? 0,
     receivedThisMonth: jsonDouble(totals['received']) ?? 0,
     issuedThisMonth: jsonDouble(totals['issued']) ?? 0,
     hiredByFirm: {
-      for (final o in (summary['hiredOwners'] as List? ?? []))
-        (o as Map)['ownerName'] as String? ?? 'Hire firm':
-            jsonDouble(o['litres']) ?? 0,
+      for (final o in (summary['hiredOwners'] as List? ?? []).where(ofFuel))
+        (o as Map)['ownerName'] as String? ?? 'Hire firm': jsonDouble(o['litres']) ?? 0,
     },
     staffByPerson: {
-      for (final p in (summary['staff'] as List? ?? []))
+      for (final p in (summary['staff'] as List? ?? []).where(ofFuel))
         (p as Map)['person'] as String? ?? 'Staff member': jsonDouble(p['litres']) ?? 0,
     },
-    warnings: describeWarnings(summary['warnings'] as List? ?? []),
+    warnings: describeWarnings(describeFor(summary['warnings'] as List? ?? [], fuel, fuelOfMachine), fuel: fuel),
     dailyAverage: jsonDouble(cover['dailyAverage']),
     daysOfCover: jsonDouble(cover['daysOfCover']),
     coverWindowDays: (cover['windowDays'] as num?)?.toInt() ?? 0,
     today: data['today'] as String?,
-    pump: PumpSummary.fromJson(data['pump'] as Map<String, dynamic>?),
+    // The pump account is money in and fuel out, not split by fuel: it stays
+    // with the diesel register.
+    pump: fuel == 'diesel' ? PumpSummary.fromJson(data['pump'] as Map<String, dynamic>?) : null,
   );
 }
 
@@ -540,14 +583,26 @@ final dieselProvider =
   return DieselNotifier(dio, user?.projectId, user?.name, syncService);
 });
 
+/// The petrol register: the same store, its petrol side.
+final petrolProvider =
+    StateNotifierProvider<DieselNotifier, DieselState>((ref) {
+  final dio = ref.watch(dioProvider);
+  final user = ref.watch(currentUserProvider);
+  final syncService = ref.watch(syncServiceProvider.notifier);
+  return DieselNotifier(dio, user?.projectId, user?.name, syncService, fuel: 'petrol');
+});
+
 class DieselNotifier extends StateNotifier<DieselState> {
   final Dio _dio;
   final String? _projectId;
   final String? _userName;
   final SyncService _syncService;
 
-  DieselNotifier(this._dio, this._projectId, this._userName, this._syncService)
-      : super(const DieselState()) {
+  /// 'diesel' or 'petrol'.
+  final String fuel;
+
+  DieselNotifier(this._dio, this._projectId, this._userName, this._syncService, {this.fuel = 'diesel'})
+      : super(DieselState(fuel: fuel)) {
     init();
   }
 
@@ -570,15 +625,15 @@ class DieselNotifier extends StateNotifier<DieselState> {
         'from': _iso(DateTime(today.year, today.month, 1)),
         'to': _iso(today),
       });
-      state = parseRegister(response.data as Map<String, dynamic>);
+      state = parseRegister(response.data as Map<String, dynamic>, fuel: fuel);
     } on DioException catch (e) {
       state = state.copyWith(
         isLoading: false,
-        error: dioErrorMessage(e, 'Could not load the diesel register.'),
+        error: dioErrorMessage(e, 'Could not load the $fuel register.'),
       );
     } catch (e) {
       state = state.copyWith(
-          isLoading: false, error: 'Could not load the diesel register: $e');
+          isLoading: false, error: 'Could not load the $fuel register: $e');
     }
   }
 
@@ -677,7 +732,7 @@ class DieselNotifier extends StateNotifier<DieselState> {
       state = state.copyWith(
         isSubmitting: false,
         message: warnings.isEmpty
-            ? 'Saved to the diesel register.'
+            ? 'Saved to the $fuel register.'
             : 'Saved. ${warnings.join(' ')}',
       );
       return true;
@@ -700,7 +755,7 @@ class DieselNotifier extends StateNotifier<DieselState> {
       }
       state = state.copyWith(
         isSubmitting: false,
-        error: dioErrorMessage(error, 'Could not save the diesel entry.'),
+        error: dioErrorMessage(error, 'Could not save the $fuel entry.'),
       );
       return false;
     } catch (e) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FuelMachine, FuelRegister, FuelRow, PumpAccount } from '@/api/fuel.api'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, joinHours, meterKind, meterText, splitHours } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, FUEL_WORDS, fuelView, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, joinHours, meterKind, meterText, splitHours } from './dieselRegister'
 
 const machine = (over: Partial<FuelMachine>): FuelMachine => ({
   id: 'pc210', projectId: 'p', name: 'Komatsu PC210 excavator', kind: 'Excavator', ownership: 'owned', ownerName: null, assetId: null,
@@ -208,5 +208,57 @@ describe('meters as they read: the DG in hours and minutes, the excavators in de
     const lines = registerCsv(reg).split('\r\n')
     expect(lines[1]).toContain('"1,094 h 48 min"')
     expect(lines[2]).toContain('"7,644.5 h"')
+  })
+})
+
+describe('fuelView: the diesel and petrol registers from one ledger', () => {
+  const use = (over: Record<string, unknown>) => ({ machineId: 'x', name: 'X', ownership: 'owned', ownerName: null, operator: null, fuelType: 'diesel', meterUnit: 'hours', litres: 0, cost: null, fills: 0, fillsWithoutMeter: 0, lastMeter: null, lastFillDate: null, meterRate: null, logbookUse: null, logbookRate: null, kmPerLitre: null, logbookKmPerLitre: null, ...over }) as FuelRegister['summary']['machines'][number]
+  const mixed = (): FuelRegister => {
+    const r = register([
+      row({ id: 'd1', fuelType: 'diesel', litres: 200 }),
+      row({ id: 'p1', fuelType: 'petrol', entryType: 'receipt', machineId: null, litres: 40, balance: 40 }),
+      row({ id: 'p2', fuelType: 'petrol', machineId: 'vib', litres: 5, balance: 35 }),
+    ])
+    r.machines = [...machines, machine({ id: 'vib', name: 'Needle vibrator', fuelType: 'petrol', operator: null }), machine({ id: 'bike', name: 'Site bike', fuelType: 'petrol', ownership: 'hired', ownerName: 'Bhat Rentals', meterUnit: 'km' })]
+    r.summary.machines = [
+      use({ machineId: 'pc210', name: 'Komatsu PC210 excavator', litres: 200, cost: 19284, fills: 1 }),
+      use({ machineId: 'vib', name: 'Needle vibrator', fuelType: 'petrol', litres: 5, cost: 517.5, fills: 1 }),
+      use({ machineId: 'bike', name: 'Site bike', fuelType: 'petrol', ownership: 'hired', ownerName: 'Bhat Rentals', litres: 3, cost: 310.5, fills: 1 }),
+    ]
+    r.summary.hiredOwners = [...r.summary.hiredOwners, { ownerName: 'Bhat Rentals', fuelType: 'petrol', litres: 3, cost: 310.5, machines: ['Site bike'] }]
+    r.summary.warnings = [
+      { kind: 'negative_stock', fuelType: 'petrol', date: '2026-11-20', balance: -5 },
+      { kind: 'no_meter', machines: [{ machineId: 'pc210', name: 'Komatsu PC210 excavator', fills: 1 }, { machineId: 'vib', name: 'Needle vibrator', fills: 1 }] },
+      { kind: 'unlisted_machine', logbookMachine: 'JCB', litres: 30 },
+    ]
+    return r
+  }
+
+  it('shows each register its own fuel only', () => {
+    const petrol = fuelView(mixed(), 'petrol')
+    expect(petrol.entries.map(e => e.id)).toEqual(['p1', 'p2'])
+    expect(petrol.summary.machines.map(m => m.name)).toEqual(['Needle vibrator', 'Site bike'])
+    expect(petrol.summary.hiredOwners).toEqual([{ ownerName: 'Bhat Rentals', fuelType: 'petrol', litres: 3, cost: 310.5, machines: ['Site bike'] }])
+    expect(petrol.summary.staff).toEqual([])
+    const diesel = fuelView(mixed(), 'diesel')
+    expect(diesel.entries.map(e => e.id)).toEqual(['d1'])
+    // A line with no fuel, from an older server, is diesel.
+    expect(diesel.summary.hiredOwners.map(o => o.ownerName)).toEqual(['Wani Infra'])
+    expect(diesel.summary.staff.map(p => p.person)).toEqual(['Rinku'])
+  })
+
+  it('keeps the pump account with diesel, and each warning with its fuel', () => {
+    expect(fuelView(mixed(), 'petrol').pump).toBeNull()
+    expect(fuelView(mixed(), 'diesel').pump).not.toBeNull()
+    const pw = fuelView(mixed(), 'petrol').summary.warnings
+    expect(pw.map(w => w.kind)).toEqual(['negative_stock', 'no_meter'])
+    expect(pw[1]).toMatchObject({ machines: [{ machineId: 'vib' }] })
+    expect(fuelView(mixed(), 'diesel').summary.warnings.map(w => w.kind)).toEqual(['no_meter', 'unlisted_machine'])
+  })
+
+  it('names the petrol register in its PDF and files', () => {
+    expect(registerFileName('2026-12', 'pdf', 'petrol')).toBe('KIPL-petrol-register-2026-12.pdf')
+    expect(registerFileName('2026-12', 'csv')).toBe('KIPL-diesel-register-2026-12.csv')
+    expect(FUEL_WORDS.petrol.name).toBe('Petrol')
   })
 })

@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf'
-import type { FuelSummary, PumpAccount, PumpLine, FuelMachine, FuelRegister, FuelRow, FuelWarning, MachineUse } from '@/api/fuel.api'
+import type { FuelSummary, PumpAccount, PumpLine, FuelMachine, FuelRegister, FuelRow, FuelType, FuelWarning, MachineUse } from '@/api/fuel.api'
 
 /** "2026-11" → the month's first day to its last, or to today if the month is still running. */
 export function monthRange(month: string, today: string) {
@@ -103,6 +103,48 @@ export function coverText(cover: { dailyAverage: number | null; daysOfCover: num
 
 export interface DayPoint { date: string; balance: number; issued: number; purchased: number }
 
+/** How each register names its fuel. */
+export const FUEL_WORDS: Record<FuelType, { name: string; lower: string }> = {
+  diesel: { name: 'Diesel', lower: 'diesel' },
+  petrol: { name: 'Petrol', lower: 'petrol' },
+}
+
+/**
+ * The register cut down to one fuel: its entries, the machines that burn it,
+ * the hire firms and staff it went to, and the warnings about it. Diesel and
+ * petrol share one ledger on the server; each register shows its own. The
+ * pump account is money paid in and fuel drawn, not split by fuel, so it
+ * stays with the diesel register.
+ */
+export function fuelView(reg: FuelRegister, fuel: FuelType): FuelRegister {
+  const fuelOf = new Map(reg.machines.map(m => [m.id, m.fuelType]))
+  const uses = reg.summary.machines.filter(u => u.fuelType === fuel)
+  // The server totals hire firms and staff per fuel; a line with no fuel is
+  // from before petrol had a register, and is diesel.
+  const ofFuel = (x: { fuelType?: FuelType }) => (x.fuelType ?? 'diesel') === fuel
+  const owners = reg.summary.hiredOwners.filter(ofFuel)
+  const staff = reg.summary.staff.filter(ofFuel)
+  const warnings = reg.summary.warnings.flatMap((w): FuelWarning[] => {
+    switch (w.kind) {
+      case 'negative_stock': case 'unpriced_receipts': return w.fuelType === fuel ? [w] : []
+      case 'meter_backwards': return fuelOf.get(w.machineId) === fuel ? [w] : []
+      case 'no_meter': {
+        const mine = w.machines.filter(m => fuelOf.get(m.machineId) === fuel)
+        return mine.length ? [{ ...w, machines: mine }] : []
+      }
+      // Logbook fuel for a machine not on the list: the logbook records diesel.
+      case 'unlisted_machine': return fuel === 'diesel' ? [w] : []
+    }
+  })
+  return {
+    ...reg,
+    entries: reg.entries.filter(e => e.fuelType === fuel),
+    voided: reg.voided.filter(e => e.fuelType === fuel),
+    pump: fuel === 'diesel' ? reg.pump : null,
+    summary: { ...reg.summary, machines: uses, hiredOwners: owners, staff, warnings },
+  }
+}
+
 /**
  * Stock at the end of each day of the period, with that day's issues and
  * purchases. Days without entries carry the balance forward. A month the
@@ -173,7 +215,7 @@ export function describeWarning(w: FuelWarning): string {
       const meter = w.meterUnit ? { meterUnit: w.meterUnit, meterMinutes: w.meterMinutes, name: w.name } : undefined
       return `${w.name}: the meter reads ${meterText(w.reading, meter)} on ${shortDate(w.date)}, lower than the ${meterText(w.previous, meter)} before it.`
     }
-    case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the diesel issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`
+    case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the ${w.fuelType} issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`
     case 'unlisted_machine': return `${litres(w.litres)} went to "${w.logbookMachine}" from the Fleet logbook, which is not on the machine list. Add it, or add that name to the right machine.`
   }
 }
@@ -202,11 +244,12 @@ const NAVY = '#0a1e28', INK = '#0f172a', BODY = '#334155', MUTED = '#64748b', RU
 const W = 297, H = 210, M = 12, BOTTOM = H - 15
 
 /** The month's register on A4 landscape, for the site file and for signing. */
-export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string; month: string; generatedBy?: string; now?: Date }) {
+export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string; month: string; generatedBy?: string; now?: Date; fuel?: FuelType }) {
+  const fuel: FuelType = opts.fuel ?? 'diesel'
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   const machines = new Map(reg.machines.map(m => [m.id, m]))
   const now = opts.now ?? new Date()
-  const title = `Diesel register · ${monthLabel(opts.month)}`
+  const title = `${FUEL_WORDS[fuel].name} register · ${monthLabel(opts.month)}`
   let y = 0
 
   const header = () => {
@@ -222,7 +265,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
   header()
 
   // Summary line: what the month did to stock.
-  const d = reg.summary.stock.diesel, t = reg.summary.totals.diesel
+  const d = reg.summary.stock[fuel], t = reg.summary.totals[fuel]
   const boxes: [string, string][] = [
     ['Opening stock', litres(d.opening)], ['Purchased', `${litres(t.received)}${t.receivedAmount ? ` · ${pdfRupees(t.receivedAmount)}` : ''}`],
     // A cost for only part of the issues must not print as the month's cost.
@@ -279,7 +322,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
     y += h
     pdf.setDrawColor(RULE); pdf.line(M, y, W - M, y)
   }
-  if (!reg.entries.length) { pdf.setFont('helvetica', 'normal'); pdf.setTextColor(MUTED); pdf.text('No diesel moved this month.', M + 1.5, y + 5); y += 8 }
+  if (!reg.entries.length) { pdf.setFont('helvetica', 'normal'); pdf.setTextColor(MUTED); pdf.text(`No ${FUEL_WORDS[fuel].lower} moved this month.`, M + 1.5, y + 5); y += 8 }
 
   // Per machine, and what went into hired machines. Staff vehicles are not
   // machines: they get their own line below.
@@ -338,7 +381,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
   return pdf
 }
 
-export const registerFileName = (month: string, ext: 'pdf' | 'csv') => `KIPL-diesel-register-${month}.${ext}`
+export const registerFileName = (month: string, ext: 'pdf' | 'csv', fuel: FuelType = 'diesel') => `KIPL-${fuel}-register-${month}.${ext}`
 
 // ─── The pump account ──────────────────────────────────────────────────────
 

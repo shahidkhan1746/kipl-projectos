@@ -12,7 +12,13 @@
 
 const round = (v: number, places = 2) => Math.round(v * 10 ** places) / 10 ** places
 
-export interface PumpSupplierInput { id: string; name: string; rate: number | null }
+export interface PumpSupplierInput {
+  id: string; name: string
+  /** Diesel, per litre. */
+  rate: number | null
+  /** Petrol, per litre: a petrol purchase is never valued at the diesel price. */
+  petrolRate?: number | null
+}
 
 export interface PumpEntryInput {
   id: string; entryType: 'payment' | 'lift'; date: string; createdAt: Date | string
@@ -23,6 +29,7 @@ export interface PumpEntryInput {
 
 export interface PumpPurchaseInput {
   id: string; date: string; createdAt: Date | string
+  fuelType?: 'diesel' | 'petrol'
   litres: number; rate: number | null; amount: number | null; billNo: string | null; remarks: string | null
   photoUrl?: string | null
 }
@@ -31,6 +38,8 @@ export interface PumpLine {
   id: string
   /** payment: money in. lift: diesel taken outside the stock register. purchase: a register purchase paid from the advance. */
   kind: 'payment' | 'lift' | 'purchase'
+  /** The fuel a purchase was; null for payments and lifts. */
+  fuelType: 'diesel' | 'petrol' | null
   date: string
   /** Rupees paid in (payments) or taken out (lifts, purchases). Always positive. */
   amount: number
@@ -77,17 +86,19 @@ export function pumpAccount(
 ): PumpAccount {
   const lines: (Omit<PumpLine, 'balance'> & { at: number })[] = [
     ...entries.map(e => ({
-      id: e.id, kind: e.entryType, date: e.date, at: at(e.createdAt), amount: Number(e.amount), estimated: false,
+      id: e.id, kind: e.entryType, fuelType: null, date: e.date, at: at(e.createdAt), amount: Number(e.amount), estimated: false,
       litres: e.litres === null ? null : Number(e.litres), rate: e.rate === null ? null : Number(e.rate),
       mode: e.mode, reference: e.reference, remarks: e.remarks, recordedByName: e.recordedByName,
       receiptUrl: e.receiptUrl ?? null,
     })),
     ...purchases.map(p => {
       const billed = p.amount ?? (p.rate !== null ? p.litres * p.rate : null)
-      const amount = billed ?? (supplier.rate !== null ? p.litres * supplier.rate : 0)
+      const fuel = p.fuelType ?? 'diesel'
+      const listRate = fuel === 'petrol' ? (supplier.petrolRate ?? null) : supplier.rate
+      const amount = billed ?? (listRate !== null ? p.litres * listRate : 0)
       return {
-        id: p.id, kind: 'purchase' as const, date: p.date, at: at(p.createdAt), amount: round(amount), estimated: billed === null,
-        litres: p.litres, rate: p.rate ?? (billed === null ? supplier.rate : null),
+        id: p.id, kind: 'purchase' as const, fuelType: fuel, date: p.date, at: at(p.createdAt), amount: round(amount), estimated: billed === null,
+        litres: p.litres, rate: p.rate ?? (billed === null ? listRate : null),
         mode: null, reference: p.billNo, remarks: p.remarks, recordedByName: null,
         receiptUrl: p.photoUrl ?? null,
       }

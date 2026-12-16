@@ -3,11 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import ReactECharts from 'echarts-for-react'
 import { ArrowLeft, CaretLeft, CaretRight, FilePdf } from '@phosphor-icons/react'
-import { fuelApi, type MonthlyReport, type PumpLine } from '@/api/fuel.api'
+import { fuelApi, type FuelType, type MonthlyReport, type PumpLine } from '@/api/fuel.api'
 import { projectsApi } from '@/api/projects.api'
 import { useAuthStore } from '@/store/auth.store'
 import {
-  change, comparedWith, dayMonth, efficiency, findings, gapText, litres, monthName, monthShort, pct, perLitre, rupees,
+  change, comparedWith, dayMonth, efficiency, findings, fuelGaps, gapText, litres, monthName, monthShort, pct, perLitre, rupees,
 } from './dieselReportInsights'
 import './DieselReport.css'
 
@@ -119,12 +119,14 @@ function trendOption(r: MonthlyReport) {
 
 function pumpParticulars(l: PumpLine) {
   if (l.kind === 'payment') return [l.mode ?? 'Payment', l.reference ? `ref ${l.reference}` : null].filter(Boolean).join(' · ')
-  const what = l.kind === 'lift' ? 'Lifted outside the register' : `Purchase${l.reference ? `, bill ${l.reference}` : ''}`
+  const what = l.kind === 'lift' ? 'Lifted outside the register' : `${l.fuelType === 'petrol' ? 'Petrol purchase' : 'Purchase'}${l.reference ? `, bill ${l.reference}` : ''}`
   const detail = l.litres != null ? `${litres(l.litres)}${l.rate != null ? ` @ ${perLitre(l.rate)}` : ''}${l.estimated ? ' (at list rate)' : ''}` : null
   return [what, detail].filter(Boolean).join(' · ')
 }
 
-export default function DieselReportPage() {
+/** The diesel report, or the petrol report: the same sheet, each of its own fuel. */
+export default function DieselReportPage({ fuel = 'diesel' }: { fuel?: FuelType }) {
+  const F = fuel === 'petrol' ? { name: 'Petrol', lower: 'petrol' } : { name: 'Diesel', lower: 'diesel' }
   const { activeProjectId } = useAuthStore()
   const [params, setParams] = useSearchParams()
   const today = siteToday()
@@ -140,8 +142,8 @@ export default function DieselReportPage() {
     staleTime: 10 * 60_000,
   })
   const report = useQuery({
-    queryKey: ['diesel-report', activeProjectId, month],
-    queryFn: () => fuelApi.report(activeProjectId!, month).then(r => r.data),
+    queryKey: ['fuel-report', fuel, activeProjectId, month],
+    queryFn: () => fuelApi.report(activeProjectId!, month, fuel).then(r => r.data),
     enabled: !!activeProjectId,
     // Fetched fresh each time it is opened: an entry corrected on the
     // register a moment ago must be in the PDF.
@@ -153,15 +155,15 @@ export default function DieselReportPage() {
   // The saved PDF is named after the page.
   useEffect(() => {
     const before = document.title
-    document.title = `Diesel report ${monthName(month)}${project.data?.name ? ` · ${project.data.name}` : ''}`
+    document.title = `${F.name} report ${monthName(month)}${project.data?.name ? ` · ${project.data.name}` : ''}`
     return () => { document.title = before }
-  }, [month, project.data?.name])
+  }, [month, project.data?.name, F.name])
 
   const said = useMemo(() => (r ? findings(r) : []), [r])
 
   const bar = (
     <div className="drp-bar">
-      <Link to="/fleet?view=diesel"><ArrowLeft size={14} /> Diesel register</Link>
+      <Link to={`/fleet?view=${fuel}`}><ArrowLeft size={14} /> {F.name} register</Link>
       <div className="drp-bar-right">
         <button onClick={() => go(shift(month, -1))} aria-label="Previous month"><CaretLeft size={14} weight="bold" /></button>
         <input type="month" value={month} max={thisMonth} onChange={e => e.target.value && go(e.target.value)} aria-label="Month" />
@@ -171,15 +173,16 @@ export default function DieselReportPage() {
     </div>
   )
 
-  if (!activeProjectId) return <div className="drp">{bar}<p className="drp-state">Select a project to see its diesel report.</p></div>
+  if (!activeProjectId) return <div className="drp">{bar}<p className="drp-state">Select a project to see its {F.lower} report.</p></div>
   if (report.isLoading) return <div className="drp">{bar}<p className="drp-state">Putting {monthName(month)} together…</p></div>
   if (report.isError || !r) {
     return <div className="drp">{bar}<p className="drp-state">The report could not be loaded. <button onClick={() => report.refetch()}>Try again</button></p></div>
   }
 
-  const t = r.summary.totals.diesel
-  const petrol = r.summary.totals.petrol
-  const stock = r.summary.stock.diesel
+  const t = r.summary.totals[fuel]
+  // The diesel report notes petrol in a line; the petrol report is all petrol.
+  const petrol = fuel === 'diesel' ? r.summary.totals.petrol : { received: 0, issued: 0, receivedAmount: 0 }
+  const stock = r.summary.stock[fuel]
   const last = monthName(r.previousMonth).split(' ')[0]
   // Totals compare with the same days of last month while this one runs.
   const vs = comparedWith(r)
@@ -196,8 +199,8 @@ export default function DieselReportPage() {
       {bar}
       <article className="drp-sheet">
         <header className="drp-mast">
-          <div className="drp-firm">Khilari Infrastructure Pvt. Ltd. · Diesel register</div>
-          <h1>Diesel report, <span>{monthName(r.month)}</span></h1>
+          <div className="drp-firm">Khilari Infrastructure Pvt. Ltd. · {F.name} register</div>
+          <h1>{F.name} report, <span>{monthName(r.month)}</span></h1>
           <div className="drp-mast-meta">
             {project.data?.name && <span><b>{project.data.name}</b></span>}
             <span>{span}</span>
@@ -218,18 +221,18 @@ export default function DieselReportPage() {
             <Kpi
               label={r.inProgress ? 'Stock today' : 'Closing stock'}
               value={litres(stock.closing)}
-              sub={r.inProgress && r.summary.cover.diesel.daysOfCover != null ? `about ${Math.round(r.summary.cover.diesel.daysOfCover)} days at the recent rate` : `from ${litres(stock.opening)} at the start`}
+              sub={r.inProgress && r.summary.cover[fuel].daysOfCover != null ? `about ${Math.round(r.summary.cover[fuel].daysOfCover!)} days at the recent rate` : `from ${litres(stock.opening)} at the start`}
             />
             <Kpi
               label="From hire firms"
               value={rupees(r.recoverable.firmsTotal)}
-              sub={r.recoverable.firms.length ? 'to deduct from their hire bills' : 'no hired machine took diesel'}
+              sub={r.recoverable.firms.length ? 'to deduct from their hire bills' : `no hired machine took ${F.lower}`}
             />
             <Kpi
               label="Pump advance"
               value={pump ? rupees(pump.closing) : '—'}
               bad={!!pump && pump.closing < 0}
-              sub={pump ? (pump.closing < 0 ? 'overdrawn: the pump is giving credit' : `with ${pump.supplier}`) : 'no default supplier'}
+              sub={pump ? (pump.closing < 0 ? 'overdrawn: the pump is giving credit' : `with ${pump.supplier}`) : fuel === 'petrol' ? 'one advance for both fuels: see the diesel report' : 'no default supplier'}
             />
           </div>
 
@@ -239,7 +242,7 @@ export default function DieselReportPage() {
             </ul>
           </Section>
 
-          <Section n="02" title="Stock movement" aside="Diesel, litres" breakBefore>
+          <Section n="02" title="Stock movement" aside={`${F.name}, litres`} breakBefore>
             <div className="drp-eq">
               <div className="drp-eq-cell"><span>Opening</span><b>{litres(stock.opening)}</b></div>
               <span className="drp-eq-op">+</span>
@@ -272,7 +275,7 @@ export default function DieselReportPage() {
           <Section n="03" title="Spend and rates" aside={r.inProgress ? `So far, against ${vs}` : `Against ${last} and the months before`}>
             {hasTrend && (
               <div className="drp-chart">
-                <div className="drp-chart-title">Spent on diesel each month, and the rate paid</div>
+                <div className="drp-chart-title">Spent on {F.lower} each month, and the rate paid</div>
                 <ReactECharts option={trendOption(r)} style={{ height: 210, width: '100%' }} opts={svg} />
                 <div className="drp-legend">
                   <span><i style={{ background: '#0f766e' }} />Spent this month</span>
@@ -285,7 +288,7 @@ export default function DieselReportPage() {
               <table className="drp-table">
                 <thead><tr><th>Date</th><th>Bill</th><th>Supplier</th><th className="num">Litres</th><th className="num">Rate</th><th className="num">Amount</th></tr></thead>
                 <tbody>
-                  {r.purchases.length === 0 && <tr><td colSpan={6}>No diesel bought in {monthName(r.month)}.</td></tr>}
+                  {r.purchases.length === 0 && <tr><td colSpan={6}>No {F.lower} bought in {monthName(r.month)}.</td></tr>}
                   {r.purchases.map(p => (
                     <tr key={p.id}>
                       <td>{dayMonth(p.date)}</td>
@@ -310,7 +313,7 @@ export default function DieselReportPage() {
             <p className="drp-note">The average rate is weighted by litres. A purchase billed only as an amount is shown at the rate that amount works out to.</p>
           </Section>
 
-          <Section n="04" title="Machines" aside="Diesel issued, cost and how hard each worked">
+          <Section n="04" title="Machines" aside={`${F.name} issued, cost and how hard each worked`}>
             <div className="drp-table-wrap">
               <table className="drp-table">
                 <thead><tr>
@@ -318,7 +321,7 @@ export default function DieselReportPage() {
                   <th className="num">This month</th><th className="num">{monthShort(r.previousMonth)}</th><th className="num">Cost per hr / km</th>
                 </tr></thead>
                 <tbody>
-                  {r.machines.length === 0 && <tr><td colSpan={7}>No diesel issued to machines in {monthName(r.month)}.</td></tr>}
+                  {r.machines.length === 0 && <tr><td colSpan={7}>No {F.lower} issued to machines in {monthName(r.month)}.</td></tr>}
                   {r.machines.map(m => {
                     const worse = m.worseBy != null && m.worseBy > 0.005
                     const better = m.worseBy != null && m.worseBy < -0.005
@@ -357,18 +360,18 @@ export default function DieselReportPage() {
               </table>
             </div>
             <p className="drp-note">
-              Issues are valued at the average cost of the diesel in stock when each was made. Plant is measured in litres an hour,
+              Issues are valued at the average cost of the {F.lower} in stock when each was made. Plant is measured in litres an hour,
               vehicles in km a litre, from the meter at each fill or else the logbook's hours and km. A machine using 15% or more
               worse than in {last} is flagged.
             </p>
           </Section>
 
-          <Section n="05" title="Diesel outside our machines" aside="Out of our stock, into someone else's">
+          <Section n="05" title={`${F.name} outside our machines`} aside="Out of our stock, into someone else's">
             <div className="drp-two">
               <div className="drp-card">
                 <h3>Hire firms</h3>
                 {r.recoverable.firms.length === 0
-                  ? <p className="drp-note">No diesel went into hired machines.</p>
+                  ? <p className="drp-note">No {F.lower} went into hired machines.</p>
                   : (
                     <table className="drp-table">
                       <tbody>
@@ -387,7 +390,7 @@ export default function DieselReportPage() {
               <div className="drp-card">
                 <h3>Staff allowances{r.recoverable.staffTotal ? `: ${rupees(r.recoverable.staffTotal)}` : ''}</h3>
                 {r.recoverable.staff.length === 0
-                  ? <p className="drp-note">No diesel given for staff vehicles.</p>
+                  ? <p className="drp-note">No {F.lower} given for staff vehicles.</p>
                   : (
                     <table className="drp-table">
                       <tbody>
@@ -413,7 +416,7 @@ export default function DieselReportPage() {
                   <div className="drp-statement">
                     <span>Advance at the start</span><b className={pump.opening < 0 ? 'drp-neg' : undefined}>{rupees(pump.opening, 2)}</b>
                     <span>Paid in ({pump.payments} payment{pump.payments === 1 ? '' : 's'})</span><b>+ {rupees(pump.paid, 2)}</b>
-                    <span>Diesel drawn ({litres(pump.litresTaken)})</span><b>− {rupees(pump.taken, 2)}</b>
+                    <span>{pump.lines.some(l => l.fuelType === 'petrol') ? 'Fuel' : 'Diesel'} drawn ({litres(pump.litresTaken)})</span><b>− {rupees(pump.taken, 2)}</b>
                     <span className="t">{r.inProgress ? 'Advance today' : 'Advance at the end'}</span>
                     <b className={`t${pump.closing < 0 ? ' drp-neg' : ''}`}>{rupees(pump.closing, 2)}</b>
                   </div>
@@ -449,17 +452,17 @@ export default function DieselReportPage() {
             </Section>
           )}
 
-          {r.summary.warnings.length > 0 && (
+          {fuelGaps(r).length > 0 && (
             <Section n={pump ? '07' : '06'} title="Gaps in the register" aside="Each affects the figures above">
               <ul className="drp-findings">
-                {r.summary.warnings.map((w, i) => <li key={i} className="drp-warn">{gapText(w)}</li>)}
+                {fuelGaps(r).map((w, i) => <li key={i} className="drp-warn">{gapText(w)}</li>)}
               </ul>
             </Section>
           )}
         </div>
 
         <footer className="drp-foot">
-          <span>From the KIPL ProjectOS diesel register, {span}.</span>
+          <span>From the KIPL ProjectOS {F.lower} register, {span}.</span>
           <span>Figures in rupees and litres. Issues at average stock cost.</span>
         </footer>
       </article>

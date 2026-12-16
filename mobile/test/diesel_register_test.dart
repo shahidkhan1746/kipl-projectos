@@ -526,4 +526,60 @@ void main() {
       await snap(t, 'diesel_large_text');
     });
   });
+
+  group('petrol register', () {
+    // One register on the server, both fuels in it.
+    final mixed = <String, dynamic>{
+      'today': '2026-12-16',
+      'machines': [
+        {'id': 'pc', 'name': 'PC210', 'ownership': 'owned', 'fuelType': 'diesel', 'meterUnit': 'hours', 'active': true},
+        {'id': 'vib', 'name': 'Needle vibrator', 'ownership': 'owned', 'fuelType': 'petrol', 'meterUnit': 'hours', 'active': true},
+      ],
+      'entries': [
+        {'id': 'd1', 'entryType': 'issue', 'fuelType': 'diesel', 'date': '2026-12-10', 'litres': 100, 'balance': 800, 'machineId': 'pc'},
+        {'id': 'p1', 'entryType': 'receipt', 'fuelType': 'petrol', 'date': '2026-12-10', 'litres': 20, 'balance': 20, 'supplier': 'Cash, Nishat pump'},
+        {'id': 'p2', 'entryType': 'issue', 'fuelType': 'petrol', 'date': '2026-12-11', 'litres': 4, 'balance': 16, 'machineId': 'vib'},
+      ],
+      'summary': {
+        'stock': {'diesel': {'opening': 900, 'closing': 800, 'now': 800}, 'petrol': {'opening': 0, 'closing': 16, 'now': 16}},
+        'totals': {'diesel': {'received': 0, 'issued': 100}, 'petrol': {'received': 20, 'issued': 4}},
+        'cover': {'diesel': {'dailyAverage': 50, 'daysOfCover': 16, 'windowDays': 14}, 'petrol': {'dailyAverage': 0.3, 'daysOfCover': 53.3, 'windowDays': 7}},
+        'machines': [
+          {'machineId': 'pc', 'name': 'PC210', 'ownership': 'owned', 'fuelType': 'diesel', 'meterUnit': 'hours', 'litres': 100, 'fills': 1},
+          {'machineId': 'vib', 'name': 'Needle vibrator', 'ownership': 'owned', 'fuelType': 'petrol', 'meterUnit': 'hours', 'litres': 4, 'fills': 1},
+        ],
+        'hiredOwners': [{'ownerName': 'Wani Infra', 'fuelType': 'diesel', 'litres': 250}],
+        'staff': [],
+        'warnings': [
+          {'kind': 'unpriced_receipts', 'fuelType': 'diesel', 'count': 1, 'litres': 600},
+          {'kind': 'no_meter', 'machines': [{'machineId': 'vib', 'name': 'Needle vibrator', 'fills': 1}]},
+        ],
+      },
+      'pump': {'supplier': {'id': 'hfs', 'name': 'Hazratbal Filling Station', 'rate': 96.42}, 'balance': 100000, 'lines': []},
+    };
+
+    test('reads petrol alone: its stock, entries, machines and warnings', () {
+      final p = parseRegister(mixed, fuel: 'petrol');
+      expect(p.fuel, 'petrol');
+      expect(p.stockNow, 16);
+      expect(p.receivedThisMonth, 20);
+      expect(p.entries.map((e) => e.id), ['p2', 'p1']);
+      expect(p.machineUse.map((u) => u.name), ['Needle vibrator']);
+      expect(p.hiredByFirm, isEmpty);
+      expect(p.warnings, hasLength(1));
+      expect(p.warnings.single, contains('Needle vibrator'));
+      // The pump account stays with the diesel register.
+      expect(p.pump, isNull);
+    });
+
+    test('and the diesel register no longer shows petrol', () {
+      final d = parseRegister(mixed);
+      expect(d.entries.map((e) => e.id), ['d1']);
+      expect(d.hiredByFirm, {'Wani Infra': 250});
+      expect(d.warnings.single, contains('so the diesel can be costed'));
+      expect(d.pump, isNotNull);
+      expect(coverLevelLabel(CoverLevel.low, fuel: 'petrol'), 'Buy petrol now');
+    });
+  });
 }
+
