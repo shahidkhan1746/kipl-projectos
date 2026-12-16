@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../core/auth/auth_provider.dart';
 import '../../../core/utils/date_formatters.dart';
@@ -11,6 +10,7 @@ import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
 import '../fleet_provider.dart';
+import '../widgets/fuel_register_picker.dart';
 
 /// The plant and fleet logbook — what ran today, for how long, on how much
 /// diesel, and whether it broke down.
@@ -244,7 +244,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen>
           IconButton(
             tooltip: 'Diesel register',
             icon: const Icon(Icons.local_gas_station_outlined),
-            onPressed: () => context.push('/diesel'),
+            onPressed: () => showFuelRegisterPicker(context),
           ),
         ],
         bottom: TabBar(

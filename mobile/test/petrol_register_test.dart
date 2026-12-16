@@ -2,11 +2,13 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:kipl_projectos/core/auth/auth_provider.dart';
 import 'package:kipl_projectos/core/auth/user_model.dart';
 import 'package:kipl_projectos/core/sync/sync_service.dart';
 import 'package:kipl_projectos/features/fleet/diesel_provider.dart';
 import 'package:kipl_projectos/features/fleet/screens/diesel_screen.dart';
+import 'package:kipl_projectos/features/fleet/widgets/fuel_register_picker.dart';
 import 'package:kipl_projectos/shared/theme/app_theme.dart';
 
 import 'support/platform_mocks.dart';
@@ -304,6 +306,43 @@ void main() {
     testWidgets('200% system text renders cleanly', (t) async {
       await settle(t, app(), textScale: 2.0);
       expect(find.text('Petrol register'), findsOneWidget);
+    });
+
+    testWidgets('fuel register picker navigates to /petrol', (t) async {
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, _) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => showFuelRegisterPicker(context),
+                  child: const Text('Open fuel'),
+                ),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/diesel',
+            builder: (_, __) => const Scaffold(body: Text('Route: diesel')),
+          ),
+          GoRoute(
+            path: '/petrol',
+            builder: (_, __) => const Scaffold(body: Text('Route: petrol')),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await settle(t, MaterialApp.router(routerConfig: router));
+      await t.tap(find.text('Open fuel'));
+      await t.pumpAndSettle();
+      expect(find.text('Fuel registers'), findsOneWidget);
+      expect(find.text('Diesel register'), findsOneWidget);
+      expect(find.text('Petrol register'), findsOneWidget);
+      await t.tap(find.text('Petrol register'));
+      await t.pumpAndSettle();
+      expect(find.text('Route: petrol'), findsOneWidget);
     });
   });
 }

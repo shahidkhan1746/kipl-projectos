@@ -8,6 +8,7 @@ import '../../../core/sync/sync_service.dart';
 import '../../../shared/theme/status_colors.dart';
 import '../../../shared/theme/tokens.dart';
 import '../../../shared/widgets/instrument.dart';
+import '../../fleet/widgets/fuel_register_picker.dart';
 
 /// Everything the four tabs do not reach.
 ///
@@ -54,17 +55,12 @@ class MoreScreen extends ConsumerWidget {
             subtitle: 'Hours, distance and diesel',
             route: '/fleet',
           ),
-          const _Destination(
+          _Destination(
             icon: Icons.local_gas_station_outlined,
             title: 'Diesel register',
             subtitle: 'Stock, purchases and issues to machines',
             route: '/diesel',
-          ),
-          const _Destination(
-            icon: Icons.local_gas_station_outlined,
-            title: 'Petrol register',
-            subtitle: 'Stock, purchases, cutters and field vehicles',
-            route: '/petrol',
+            onTap: () => showFuelRegisterPicker(context),
           ),
 
           const _GroupHeader('Quality'),
@@ -304,12 +300,14 @@ class _Destination extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.route,
+    this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final String route;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -324,7 +322,7 @@ class _Destination extends StatelessWidget {
       ),
       // push, not go: these keep their own back stack, so the phone's back
       // gesture returns here rather than to the dashboard.
-      onTap: () => context.push(route),
+      onTap: onTap ?? () => context.push(route),
     );
   }
 }
