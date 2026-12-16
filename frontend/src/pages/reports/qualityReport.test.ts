@@ -34,6 +34,8 @@ describe('monthBounds', () => {
     expect(monthBounds('2026-12', '2026-12-16')).toEqual({ from: '2026-12-01', to: '2026-12-16', inProgress: true })
     expect(monthBounds('2026-10', '2026-12-16')).toEqual({ from: '2026-10-01', to: '2026-10-31', inProgress: false })
     expect(monthBounds('2028-02', '2028-12-01').to).toBe('2028-02-29')
+    expect(monthBounds('2026-02', '9999-12-31').to).toBe('2026-02-28')
+    expect(monthBounds('2026-11', '9999-12-31').to).toBe('2026-11-30')
   })
 })
 

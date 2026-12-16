@@ -116,6 +116,22 @@
 .drp-statement .t{font-weight:800;border-top:1.5px solid var(--ink);padding-top:5px}
 
 .drp-foot{padding:14px 40px 22px;border-top:1px solid var(--line);font-size:10.5px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.drp-foot b{color:var(--body);font-weight:700}
+
+/* ── Signatories (screen edit strip + A4 bottom signatures) ──────────────── */
+.drp-signbar{max-width:794px;margin:-14px auto 18px;padding:12px 16px;background:var(--paper);border:1px solid var(--line);border-radius:10px;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;box-shadow:0 6px 20px -14px rgba(15,23,42,.25)}
+.drp-signbar label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+.drp-signbar input{border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;font-weight:600;color:var(--ink);background:#fff}
+.drp-signbar input:focus-visible{outline:2px solid var(--sky);outline-offset:1px}
+.drp-signoff{margin-top:8px;padding-top:18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:flex-end;gap:36px;break-inside:avoid}
+.drp-sig{flex:0 1 250px;display:flex;flex-direction:column}
+.drp-sig-right{text-align:right;align-items:flex-end}
+.drp-sig-eyebrow{font-size:10px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
+.drp-sig-space{height:38px}
+.drp-sig-rule{width:100%;border-bottom:1px solid #94a3b8;margin-bottom:6px}
+.drp-sig-name{font-size:13px;font-weight:800;color:var(--ink);line-height:1.25}
+.drp-sig-meta{font-size:11px;color:var(--body);margin-top:2px}
 
 /* ── Phone width ─────────────────────────────────────────────────────────── */
 @media (max-width:640px){
@@ -126,6 +142,10 @@
   .drp-two{grid-template-columns:1fr}
   .drp-sec-head{flex-wrap:wrap}
   .drp-sec-head p{margin:0;text-align:left;width:100%}
+  .drp-signbar{grid-template-columns:1fr}
+  .drp-signoff{flex-direction:column;align-items:stretch;gap:24px}
+  .drp-sig{flex:1 1 auto}
+  .drp-sig-right{text-align:left;align-items:flex-start}
   .drp-foot{padding:14px 16px 20px}
 }
 
@@ -134,7 +154,7 @@
 @media print{
   html,body{background:#fff!important}
   .drp{background:#fff;padding:0}
-  .drp-bar{display:none}
+  .drp-bar,.drp-signbar{display:none}
   .drp-sheet{max-width:none;box-shadow:none;border-radius:0}
   .drp-mast{border-radius:8px}
   .drp-body{padding:20px 4px 0}

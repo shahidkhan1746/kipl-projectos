@@ -3,7 +3,7 @@ import { graphic } from 'echarts'
 import type { EChartsOption } from 'echarts'
 import { coverLevel, GAUGE_DAYS, shortDate } from './dieselRegister'
 import type { CoverLevel, DayPoint } from './dieselRegister'
-import type { PumpLine } from '@/api/fuel.api'
+import type { FuelType, PumpLine } from '@/api/fuel.api'
 
 /**
  * Charts for the diesel register. Both sit in .echart-unzoom so pointer
@@ -27,7 +27,7 @@ const PROGRESS: Record<CoverLevel, { offset: number; color: string }[]> = {
 }
 const GLOW: Record<CoverLevel, string> = { low: 'rgba(239,68,68,0.75)', watch: 'rgba(250,204,21,0.6)', good: 'rgba(45,212,191,0.65)', unknown: 'rgba(148,163,184,0.4)' }
 
-export function StockGauge({ litres, days, dailyAverage }: { litres: number; days: number | null; dailyAverage: number | null }) {
+export function StockGauge({ litres, days, dailyAverage, fuel = 'diesel' }: { litres: number; days: number | null; dailyAverage: number | null; fuel?: FuelType }) {
   const value = days === null ? GAUGE_DAYS : Math.max(0, Math.min(GAUGE_DAYS, days))
   const level = coverLevel(days)
   const option: EChartsOption = {
@@ -72,12 +72,12 @@ export function StockGauge({ litres, days, dailyAverage }: { litres: number; day
             s: { fontSize: 12, fontWeight: 600, color: 'rgba(186,230,253,0.85)', padding: [6, 0, 0, 0] },
           },
         },
-        data: [{ value, name: 'Days of diesel left' }],
+        data: [{ value, name: `Days of ${fuel} left` }],
       },
     ],
   }
   return (
-    <div className="echart-unzoom" role="img" aria-label={`${fmt(litres)} litres of diesel in stock${days === null ? '' : `, about ${fmt(days)} days at ${fmt(dailyAverage ?? 0)} litres a day`}`}>
+    <div className="echart-unzoom" role="img" aria-label={`${fmt(litres)} litres of ${fuel} in stock${days === null ? '' : `, about ${fmt(days)} days at ${fmt(dailyAverage ?? 0)} litres a day`}`}>
       <ReactECharts option={option} style={{ height: 'calc(270px * var(--ui-zoom))', width: '100%' }} opts={{ renderer: 'canvas' }} notMerge />
     </div>
   )

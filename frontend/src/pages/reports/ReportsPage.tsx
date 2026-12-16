@@ -174,6 +174,30 @@ export default function ReportsPage() {
         <p style={{ fontSize:14, color:C.text3, marginTop:4 }}>Generate and download official documents</p>
       </div>
 
+      {/* Statutory & Register Reports */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap:12 }}>
+        {[
+          { to:'/reports/quality', title:'Quality Report (Clause 33)', desc:'Cube register, IS 456 acceptance, CTM calibration, NCRs & KIPL/UEED signatures', accent:'#0284c7', bg:'#f0f9ff', border:'#bae6fd' },
+          { to:'/reports/diesel', title:'Diesel Monthly Report', desc:'Stock balance, HFS pump advance, machine burn rates & hire recoveries', accent:'#0f766e', bg:'#f0fdfa', border:'#99f6e4' },
+          { to:'/reports/petrol', title:'Petrol Monthly Report', desc:'Petrol purchases, site equipment & vehicle use, staff allowances', accent:'#d97706', bg:'#fffbeb', border:'#fde68a' },
+          { to:'/reports/vsc', title:'VSC Completion Record', desc:'Stone column totals, rig progress, load tests & contractual summary', accent:'#4338ca', bg:'#eef2ff', border:'#c7d2fe' },
+        ].map(card => (
+          <Link key={card.to} to={card.to} style={{
+            display:'flex', flexDirection:'column', justifyContent:'space-between', gap:8, padding:'14px 16px',
+            background:card.bg, border:`1.5px solid ${card.border}`, borderRadius:14, textDecoration:'none',
+            boxShadow:'0 1px 4px rgba(15,23,42,0.04)',
+          }}>
+            <div>
+              <div style={{ fontSize:13.5, fontWeight:800, color:C.text1 }}>{card.title}</div>
+              <div style={{ fontSize:12, color:C.text2, marginTop:4, lineHeight:1.45 }}>{card.desc}</div>
+            </div>
+            <span style={{ display:'inline-flex', alignItems:'center', gap:5, fontSize:12, fontWeight:700, color:card.accent }}>
+              Open report <ArrowSquareOut size={13} weight="bold" />
+            </span>
+          </Link>
+        ))}
+      </div>
+
       {/* Separate internal and proposed client reports */}
       <div style={{ background:C.card, borderRadius:16, border:'1.5px solid '+C.blue+'44', overflow:'hidden', boxShadow:'0 1px 6px rgba(37,99,235,0.08)' }}>
         <div style={{ padding:'16px 22px', borderBottom:'1.5px solid '+C.border, background:'#eff6ff', display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>

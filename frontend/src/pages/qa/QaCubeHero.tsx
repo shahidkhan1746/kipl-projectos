@@ -9,7 +9,7 @@ import { toast } from '@/lib/notify'
 import { qaApi } from '@/api/qa.api'
 import { PROJECT_GRADES, type CubeRow, type GradeAcceptance, type LabMachine } from './cubeContract'
 import { calibrationMeter, densityRange, signatureShare, siteCtm, strengthMeter, uncalibratedBreaks } from './qaMeters'
-import { CalibrationGauge, StrengthGauge } from './QaMeters'
+import { CalibrationGauge, StrengthGauge } from './QaMeterCharts'
 import '../fleet/DieselRegister.css'
 import './QaCubeHero.css'
 

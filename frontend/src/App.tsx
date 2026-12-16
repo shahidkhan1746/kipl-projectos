@@ -300,7 +300,8 @@ export default function App() {
             <Route path='/verify/id' element={<IdVerificationPage />} />
             <Route path='/id/:code' element={<IdVerificationPage />} />
             {/* Outside the app frame, so the printed PDF is the report and nothing else. */}
-            <Route path='/reports/diesel' element={<SessionHydrator><Guard><RoleGuard path="/fleet"><DieselReportPage /></RoleGuard></Guard></SessionHydrator>} />
+            <Route path='/reports/diesel' element={<SessionHydrator><Guard><RoleGuard path="/fleet"><DieselReportPage fuel="diesel" /></RoleGuard></Guard></SessionHydrator>} />
+            <Route path='/reports/petrol' element={<SessionHydrator><Guard><RoleGuard path="/fleet"><DieselReportPage fuel="petrol" /></RoleGuard></Guard></SessionHydrator>} />
             <Route path='/reports/vsc' element={<SessionHydrator><Guard><RoleGuard path="/vsc"><VscReportPage /></RoleGuard></Guard></SessionHydrator>} />
             <Route path='/reports/quality' element={<SessionHydrator><Guard><RoleGuard path="/qa"><QualityReportPage /></RoleGuard></Guard></SessionHydrator>} />
             <Route element={<SessionHydrator><Guard><AppLayout /></Guard></SessionHydrator>}>

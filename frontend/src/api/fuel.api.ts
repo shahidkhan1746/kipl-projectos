@@ -138,7 +138,13 @@ export interface ReportMachine {
   flag: 'worse_than_usual' | null
 }
 
+export interface ReportSignOff {
+  preparedBy: { name: string | null; title: string | null }
+  projectManager: { name: string | null; title: string }
+}
+
 export interface MonthlyReport {
+  fuel?: FuelType
   month: string; from: string; to: string; previousMonth: string; inProgress: boolean; generatedOn: string
   summary: FuelSummary
   /** Last month; for a month in progress, only its same days (1 to previousTo). */
@@ -155,11 +161,12 @@ export interface MonthlyReport {
     supplier: string; opening: number; paid: number; payments: number; taken: number; litresTaken: number; closing: number
     lines: PumpLine[]; daysCovered: number | null; balanceLitres: number | null
   } | null
+  signOff?: ReportSignOff
 }
 
 export const fuelApi = {
   register: (projectId: string, from: string, to: string) => api.get<FuelRegister>('/api/v1/fuel', { params: { projectId, from, to } }),
-  report: (projectId: string, month: string) => api.get<MonthlyReport>('/api/v1/fuel/report', { params: { projectId, month } }),
+  report: (projectId: string, month: string, fuel: FuelType = 'diesel') => api.get<MonthlyReport>('/api/v1/fuel/report', { params: { projectId, month, fuel } }),
   create: (data: FuelEntryWrite) => api.post<SavedFuelEntry>('/api/v1/fuel/entries', data),
   update: (id: string, data: FuelEntryWrite) => api.put<SavedFuelEntry>(`/api/v1/fuel/entries/${id}`, data),
   void: (id: string, projectId: string, reason: string) => api.post<FuelEntry>(`/api/v1/fuel/entries/${id}/void`, { projectId, reason }),

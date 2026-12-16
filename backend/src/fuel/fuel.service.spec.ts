@@ -420,3 +420,66 @@ describe('siteToday', () => {
     expect(siteToday(new Date('2026-11-22T20:00:00Z'))).toBe('2026-11-23')
   })
 })
+
+describe('FuelService petrol isolation and monthly report signOff', () => {
+  it('keeps petrol receipts off the diesel default pump advance and diesel rate', async () => {
+    const { service } = setup({ pump: true })
+    const saved = await service.createEntry(
+      { projectId: PROJECT, entryType: 'receipt', fuelType: 'petrol', date: '2026-11-22', litres: 20, supplier: 'Nishat Auto' },
+      user,
+    )
+    expect(saved.entry).toMatchObject({ fuelType: 'petrol', supplierId: null, supplier: 'Nishat Auto', rate: null, amount: null })
+    const noSupplier = await service.createEntry(
+      { projectId: PROJECT, entryType: 'receipt', fuelType: 'petrol', date: '2026-11-22', litres: 10 },
+      user,
+    )
+    expect(noSupplier.entry).toMatchObject({ fuelType: 'petrol', supplierId: null, supplier: null, rate: null })
+  })
+
+  it('uses each fuel type’s own register start date when syncing from the Fleet logbook', async () => {
+    const { service, machines, entries } = setup()
+    machines.rows.push({
+      id: 'bike1', projectId: PROJECT, name: 'Site Bike', ownership: 'staff', ownerName: 'Bilal',
+      fuelType: 'petrol', meterUnit: 'km', logbookNames: 'Site Bike', active: true,
+    })
+    // Petrol register has no entries yet: pre-register logbook bike fill is skipped even though diesel started 20 Nov.
+    expect(await service.syncFromFleetLog({
+      id: 'plog1', projectId: PROJECT, logType: 'vehicle', date: '2026-11-25', vehicle: 'Site Bike', fuelLitres: '5',
+    } as any)).toBeNull()
+    // Once petrol register opens on 2026-12-01, later logbook bike fills sync cleanly as petrol.
+    await service.createEntry({ projectId: PROJECT, entryType: 'adjustment', fuelType: 'petrol', date: '2026-12-01', litres: 20, remarks: 'Opening petrol stock' }, user)
+    await service.syncFromFleetLog({
+      id: 'plog2', projectId: PROJECT, logType: 'vehicle', date: '2026-12-02', vehicle: 'Site Bike', fuelLitres: '5',
+    } as any)
+    expect(entries.rows.find(r => r.fleetLogId === 'plog2')).toMatchObject({ fuelType: 'petrol', machineId: 'bike1', litres: 5 })
+  })
+
+  it('includes preparedBy, projectManager, and drops diesel pump from petrol reports', async () => {
+    const { service, projects } = setup({ pump: true })
+    projects.findById.mockResolvedValue({
+      id: PROJECT,
+      manager: { name: 'Gowhar Shah', designation: 'Project Manager' },
+    })
+    const dieselRes = await service.report(
+      { projectId: PROJECT, month: '2026-11', fuel: 'diesel' },
+      { id: 'u1', name: 'Zubair Ahmad Shah', role: 'engineer' } as any,
+    )
+    expect(dieselRes.fuel).toBe('diesel')
+    expect(dieselRes.pump?.supplier).toBe('Hazratbal Filling Station')
+    expect(dieselRes.signOff).toEqual({
+      preparedBy: { name: 'Zubair Ahmad Shah', title: 'Site Engineer' },
+      projectManager: { name: 'Gowhar Shah', title: 'Project Manager' },
+    })
+
+    const petrolRes = await service.report(
+      { projectId: PROJECT, month: '2026-11', fuel: 'petrol' },
+      { id: 'u2', name: 'Site Accountant', role: 'accountant' } as any,
+    )
+    expect(petrolRes.fuel).toBe('petrol')
+    expect(petrolRes.pump).toBeNull()
+    expect(petrolRes.signOff).toEqual({
+      preparedBy: { name: 'Site Accountant', title: 'Accountant' },
+      projectManager: { name: 'Gowhar Shah', title: 'Project Manager' },
+    })
+  })
+})

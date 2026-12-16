@@ -620,7 +620,7 @@ export default function QaPage() {
               machines={labMachines}
               canManage={QA_MANAGE.includes(user?.role ?? '')}
               projectId={activeProjectId}
-              onReport={() => navigate(`/reports/quality?month=${new Date().toISOString().slice(0, 7)}`)}
+              onReport={() => navigate(`/reports/quality?month=${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7)}`)}
             />
           )}
 

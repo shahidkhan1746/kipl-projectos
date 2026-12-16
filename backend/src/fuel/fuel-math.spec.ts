@@ -1,4 +1,4 @@
-import { GENERATOR, LedgerInput, MachineInput, matchLogbookName, meterText, readsMinutes, runLedger, sortEntries, summarise } from './fuel-math'
+import { GENERATOR, LedgerInput, MachineInput, matchLogbookName, meterText, readsMinutes, runLedger, sortEntries, summarise, warningsForFuel } from './fuel-math'
 
 const machines: MachineInput[] = [
   { id: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210, Poclain' },
@@ -245,5 +245,28 @@ describe('summary for a period', () => {
     expect(kinds).toContainEqual({ kind: 'negative_stock', fuelType: 'diesel', date: '2026-11-03', balance: -20 })
     expect(kinds).toContainEqual(expect.objectContaining({ kind: 'meter_backwards', machineId: 'jcb', reading: 480, previous: 500 }))
     expect(kinds).toContainEqual({ kind: 'unlisted_machine', logbookMachine: 'Tipper', litres: 5 })
+  })
+
+  it('isolates diesel and petrol warnings per register without dropping either fuel', () => {
+    const mixed: MachineInput[] = [
+      ...machines,
+      { id: 'cutter', name: 'Honda concrete cutter', ownership: 'owned', fuelType: 'petrol', meterUnit: 'hours' },
+    ]
+    const rows = runLedger([
+      e('receipt', '2026-11-01', 100),
+      e('issue', '2026-11-02', 50, { machineId: 'jcb' }),
+      e('receipt', '2026-11-01', 10, { fuelType: 'petrol' }),
+      e('issue', '2026-11-02', 15, { fuelType: 'petrol', machineId: 'cutter', meterReading: 20 }),
+      e('issue', '2026-11-03', 5, { fuelType: 'petrol', machineId: 'cutter', meterReading: 15 }),
+    ], mixed)
+    const s = summarise(rows, mixed, '2026-11-01', '2026-11-30')
+    const dieselWarnings = warningsForFuel(s.warnings, mixed, 'diesel')
+    const petrolWarnings = warningsForFuel(s.warnings, mixed, 'petrol')
+    expect(dieselWarnings.map(w => w.kind)).toContain('unpriced_receipts')
+    expect(dieselWarnings.some(w => w.kind === 'negative_stock' && w.fuelType === 'petrol')).toBe(false)
+    expect(dieselWarnings.some(w => w.kind === 'meter_backwards')).toBe(false)
+    expect(petrolWarnings).toContainEqual({ kind: 'negative_stock', fuelType: 'petrol', date: '2026-11-02', balance: -5 })
+    expect(petrolWarnings).toContainEqual(expect.objectContaining({ kind: 'meter_backwards', machineId: 'cutter' }))
+    expect(petrolWarnings.some(w => w.kind === 'no_meter')).toBe(false)
   })
 })

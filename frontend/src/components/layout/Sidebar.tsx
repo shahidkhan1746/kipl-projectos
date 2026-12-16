@@ -42,8 +42,10 @@ export const ALL_LINKS = [
   { section:'FINANCE',   label:'Invoices',      path:'/accounting/invoices', icon:CurrencyInr,  roles:['super_admin','admin','project_manager','accounts','accountant'] },
   { section:'REPORTS',   label:'PDF Reports',   path:'/reports',            icon:FilePdf,      roles:['super_admin','admin','project_manager','hr_officer','liaison_officer','accounts','accountant'] },
   { section:'REPORTS',   label:'Monthly Report (MPR)', path:'/reports/mpr', icon:FileText,     roles:['super_admin','admin','project_manager','hr_officer','liaison_officer','accounts','accountant','engineer','supervisor','qa_engineer'] },
+  { section:'REPORTS',   label:'Quality Report (Clause 33)', path:'/reports/quality', icon:CheckSquare, roles:['super_admin','admin','project_manager','engineer','qa_engineer'] },
   { section:'REPORTS',   label:'VSC Completion Record', path:'/reports/vsc', icon:DotsNine, roles:['super_admin','admin','project_manager','engineer','qa_engineer','supervisor','accounts','accountant','liaison_officer'] },
   { section:'REPORTS',   label:'Diesel Report', path:'/reports/diesel', icon:GasPump, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant'] },
+  { section:'REPORTS',   label:'Petrol Report', path:'/reports/petrol', icon:GasPump, roles:['super_admin','admin','project_manager','engineer','supervisor','accounts','accountant'] },
   { section:'PUBLIC SITE', label:'Project Updates', path:'/updates',         icon:ImagesSquare, roles:['super_admin','admin','project_manager','engineer','liaison_officer','supervisor','qa_engineer'] },
   { section:'SETTINGS', label:'Integrations & Settings', path:'/settings', icon:Gear, roles:['super_admin','admin'] },
 ]

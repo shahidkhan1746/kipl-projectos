@@ -6,7 +6,7 @@
  * Built from the same ledger and summary the register shows (fuel-math.ts,
  * pump-math.ts), so the report and the register cannot disagree.
  */
-import { runLedger, summarise, type FuelSummary, type LedgerInput, type LedgerRow, type MachineInput, type MachineUse } from './fuel-math'
+import { runLedger, summarise, warningsForFuel, type FuelKind, type FuelSummary, type LedgerInput, type LedgerRow, type MachineInput, type MachineUse } from './fuel-math'
 import type { PumpAccount, PumpLine } from './pump-math'
 
 /** A machine burning this much worse than last month is called out. */
@@ -85,6 +85,7 @@ export interface PumpMonth {
 }
 
 export interface MonthlyReport {
+  fuel: FuelKind
   month: string
   from: string
   /** The month's last day, or today for the month in progress. */
@@ -130,13 +131,13 @@ export function monthBounds(month: string): { from: string; to: string } {
   return { from: `${month}-01`, to: `${month}-${pad(last)}` }
 }
 
-function totalsFor(month: string, rows: LedgerRow<ReportEntry>[], machines: MachineInput[], today: string, upTo?: string): MonthTotals {
+function totalsFor(month: string, rows: LedgerRow<ReportEntry>[], machines: MachineInput[], today: string, fuel: FuelKind = 'diesel', upTo?: string): MonthTotals {
   const bounds = monthBounds(month)
   const from = bounds.from
   const to = upTo && upTo < bounds.to ? upTo : bounds.to
-  const t = summarise(rows, machines, from, to, new Map(), today).totals.diesel
+  const t = summarise(rows, machines, from, to, new Map(), today).totals[fuel]
   const pricedLitres = rows
-    .filter(r => r.entry.fuelType === 'diesel' && r.entry.entryType === 'receipt' && r.entry.date >= from && r.entry.date <= to)
+    .filter(r => r.entry.fuelType === fuel && r.entry.entryType === 'receipt' && r.entry.date >= from && r.entry.date <= to)
     .filter(r => r.entry.amount != null || r.entry.rate != null)
     .reduce((s, r) => s + r.change, 0)
   return {
@@ -156,6 +157,7 @@ function rateOf(u: MachineUse | undefined): number | null {
 }
 
 export interface ReportInput {
+  fuel?: FuelKind
   month: string
   today: string
   entries: ReportEntry[]
@@ -169,6 +171,7 @@ export interface ReportInput {
 }
 
 export function monthlyReport(input: ReportInput): MonthlyReport {
+  const fuel: FuelKind = input.fuel ?? 'diesel'
   const { month, today, machines } = input
   const bounds = monthBounds(month)
   const inProgress = today >= bounds.from && today <= bounds.to
@@ -181,21 +184,21 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
   const summary = summarise(rows, machines, from, to, input.logbookUse, today)
   const previousSummary = summarise(rows, machines, prevBounds.from, prevBounds.to, input.previousLogbookUse, today)
 
-  const trend = Array.from({ length: TREND_MONTHS }, (_, i) => totalsFor(shiftMonth(month, i - TREND_MONTHS + 1), rows, machines, today))
+  const trend = Array.from({ length: TREND_MONTHS }, (_, i) => totalsFor(shiftMonth(month, i - TREND_MONTHS + 1), rows, machines, today, fuel))
 
-  // Day by day, diesel: what came in, what went out, and the stock that night.
-  const diesel = rows.filter(r => r.entry.fuelType === 'diesel')
+  // Day by day for this fuel: what came in, what went out, and the stock that night.
+  const fuelRows = rows.filter(r => r.entry.fuelType === fuel)
   // One pass to group the month's rows by day, not a scan of the whole
   // ledger for each day of it.
   const byDay = new Map<string, LedgerRow<ReportEntry>[]>()
-  for (const r of diesel) {
+  for (const r of fuelRows) {
     if (r.entry.date < from || r.entry.date > to) continue
     const list = byDay.get(r.entry.date) ?? []
     list.push(r)
     byDay.set(r.entry.date, list)
   }
   const daily: MonthlyReport['daily'] = []
-  let balance = summary.stock.diesel.opening
+  let balance = summary.stock[fuel].opening
   for (let d = from; d <= to; d = nextDay(d)) {
     const today_ = byDay.get(d) ?? []
     const received = round(today_.filter(r => r.entry.entryType === 'receipt').reduce((s, r) => s + r.change, 0))
@@ -205,7 +208,7 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
     daily.push({ date: d, received, issued, balance: round(balance) })
   }
 
-  const purchases: Purchase[] = diesel
+  const purchases: Purchase[] = fuelRows
     .filter(r => r.entry.entryType === 'receipt' && r.entry.date >= from && r.entry.date <= to)
     .map(r => {
       const litres = Number(r.entry.litres)
@@ -229,13 +232,11 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
       }
     : null
 
-  // A diesel report: petrol machines, their costs and any petrol given to
-  // hire firms or staff stay out of every figure below (petrol has its own
-  // line under stock movement).
-  const dieselUse = summary.machines.filter(u => u.fuelType === 'diesel')
-  const issuedValue = summary.totals.diesel.issuedCost
+  // Each fuel report isolates its own machines, costs, hired deductions and staff allowances.
+  const fuelUse = summary.machines.filter(u => u.fuelType === fuel)
+  const issuedValue = summary.totals[fuel].issuedCost
   const prevById = new Map(previousSummary.machines.map(u => [u.machineId, u]))
-  const machineCosts: MachineCost[] = dieselUse
+  const machineCosts: MachineCost[] = fuelUse
     .filter(u => u.litres > 0 && u.ownership !== 'staff')
     .map(u => {
       const rate = rateOf(u)
@@ -270,10 +271,10 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
     .sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || b.litres - a.litres)
 
   const sum = (costs: (number | null)[]) => (costs.some(c => c === null) ? null : round(costs.reduce<number>((s, c) => s + (c ?? 0), 0)))
-  // Grouped as the register's summary does, from diesel alone.
+  // Grouped as the register's summary does, from this fuel alone.
   const firmMap = new Map<string, FuelSummary['hiredOwners'][number]>()
   const staffMap = new Map<string, FuelSummary['staff'][number]>()
-  for (const u of dieselUse) {
+  for (const u of fuelUse) {
     if (!u.litres) continue
     if (u.ownership === 'hired') {
       const key = u.ownerName?.trim() || 'Hire firm not named'
@@ -302,7 +303,7 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
   }
 
   let pump: PumpMonth | null = null
-  if (input.pump) {
+  if (fuel === 'diesel' && input.pump) {
     const all = input.pump.lines
     const before = all.filter(l => l.date < from)
     const lines = all.filter(l => l.date >= from && l.date <= to)
@@ -328,10 +329,17 @@ export function monthlyReport(input: ReportInput): MonthlyReport {
   const previousTo = inProgress
     ? `${previousMonth}-${pad(Math.min(Number(to.slice(8, 10)), Number(prevBounds.to.slice(8, 10))))}`
     : prevBounds.to
+  const filteredSummary: FuelSummary = {
+    ...summary,
+    hiredOwners: firms,
+    staff,
+    warnings: warningsForFuel(summary.warnings, machines, fuel),
+  }
   return {
+    fuel,
     month, from, to, previousMonth, inProgress, generatedOn: today,
-    summary,
-    previous: totalsFor(previousMonth, rows, machines, today, previousTo),
+    summary: filteredSummary,
+    previous: totalsFor(previousMonth, rows, machines, today, fuel, previousTo),
     previousTo,
     trend,
     daily,

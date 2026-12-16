@@ -7,7 +7,7 @@ import { projectsApi } from '@/api/projects.api'
 import { useAuthStore } from '@/store/auth.store'
 import { listOf } from '@/lib/listOf'
 import { acceptanceGrades, PROJECT_GRADES, type CubeRow, type LabMachine } from '../qa/cubeContract'
-import { buildQualityReport, type BreakLine, type InspectionLite, type NcrLite } from './qualityReport'
+import { buildQualityReport, monthBounds, type BreakLine, type InspectionLite, type NcrLite } from './qualityReport'
 import { strengthMeter } from '../qa/qaMeters'
 import './DieselReport.css'
 import './QualityReport.css'
@@ -87,7 +87,7 @@ export default function QualityReportPage() {
   const ncrs = useQuery({ queryKey: ['qa-ncrs-report', activeProjectId], queryFn: () => qaApi.ncrs({ projectId: activeProjectId, limit: 1000 }).then(r => r.data), enabled })
   const inspections = useQuery({
     queryKey: ['qa-insp-report', activeProjectId, month],
-    queryFn: () => qaApi.inspections({ projectId: activeProjectId, fromDate: `${month}-01`, toDate: `${month}-31`, limit: 1000 }).then(r => r.data),
+    queryFn: () => qaApi.inspections({ projectId: activeProjectId, fromDate: `${month}-01`, toDate: monthBounds(month, '9999-12-31').to, limit: 1000 }).then(r => r.data),
     enabled,
   })
   const project = useQuery({ queryKey: ['project', activeProjectId], queryFn: () => projectsApi.get(activeProjectId!).then(r => r.data as { name?: string }), enabled, staleTime: 10 * 60_000 })
@@ -275,7 +275,7 @@ export default function QualityReportPage() {
         </div>
 
         <footer className="drp-foot">
-          <span>From the KIPL ProjectOS cube register, {span}.</span>
+          <span>Prepared in <b>KIPL ProjectOS</b> · Concrete cube register, {span}.</span>
           <span>IS 456:2000 (as amended), IS 516. Strengths in N/mm².</span>
         </footer>
       </article>

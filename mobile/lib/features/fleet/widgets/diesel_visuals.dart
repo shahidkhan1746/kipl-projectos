@@ -43,21 +43,24 @@ class DieselGauge extends StatelessWidget {
       {super.key,
       required this.litres,
       required this.days,
-      required this.dailyAverage});
+      required this.dailyAverage,
+      this.fuelType = 'diesel'});
 
   final double litres;
   final double? days;
   final double? dailyAverage;
+  final String fuelType;
 
   static const _size = Size(264, 214);
 
   @override
   Widget build(BuildContext context) {
     final level = coverLevel(days);
+    final fuel = fuelType == 'petrol' ? 'petrol' : 'diesel';
     final target =
         days == null ? 1.0 : (days!.clamp(0, gaugeDays) / gaugeDays).toDouble();
     final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final label = '${litresLabel(litres)} of diesel in stock'
+    final label = '${litresLabel(litres)} of $fuel in stock'
         '${days == null ? '' : ', about ${days!.toStringAsFixed(1)} days at ${litresLabel(dailyAverage ?? 0)} a day'}';
     final daysLine = days == null
         ? 'no recent issues'
@@ -303,13 +306,14 @@ class _DialPainter extends CustomPainter {
 
 /// A rounded pill saying how worried to be, with a dot in the level's colour.
 class CoverChip extends StatelessWidget {
-  const CoverChip({super.key, required this.level});
+  const CoverChip({super.key, required this.level, this.fuelType = 'diesel'});
 
   final CoverLevel level;
+  final String fuelType;
 
   @override
   Widget build(BuildContext context) =>
-      PanelChip(label: coverLevelLabel(level), tone: _tones[level]!);
+      PanelChip(label: coverLevelLabel(level, fuel: fuelType), tone: _tones[level]!);
 }
 
 /// The Stock tab's opening panel: the dial, how long the diesel lasts, and
@@ -360,15 +364,15 @@ class DieselStockHero extends StatelessWidget {
             spacing: Space.sm,
             runSpacing: Space.sm,
             children: [
-              const Text(
-                'DIESEL IN STOCK',
-                style: TextStyle(
+              Text(
+                state.isPetrol ? 'PETROL IN STOCK' : 'DIESEL IN STOCK',
+                style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 1.4,
                     color: _inkSoft),
               ),
-              CoverChip(level: level),
+              CoverChip(level: level, fuelType: state.fuelType),
             ],
           ),
           const SizedBox(height: Space.xs),
@@ -376,7 +380,8 @@ class DieselStockHero extends StatelessWidget {
             child: DieselGauge(
                 litres: state.stockNow,
                 days: state.daysOfCover,
-                dailyAverage: state.dailyAverage),
+                dailyAverage: state.dailyAverage,
+                fuelType: state.fuelType),
           ),
           Text(
             keepLastWords(coverText(
@@ -384,6 +389,7 @@ class DieselStockHero extends StatelessWidget {
               daysOfCover: state.daysOfCover,
               windowDays: state.coverWindowDays,
               today: state.today,
+              fuel: state.fuelType,
             )),
             textAlign: TextAlign.center,
             style: const TextStyle(
@@ -433,13 +439,13 @@ class DieselStockBanner extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              PanelIcon(icon: Icons.local_gas_station_outlined),
-              SizedBox(width: Space.sm),
+              const PanelIcon(icon: Icons.local_gas_station_outlined),
+              const SizedBox(width: Space.sm),
               Flexible(
-                child: Text('Diesel in stock',
-                    style: TextStyle(
+                child: Text('${state.capitalizedFuelNoun} in stock',
+                    style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                         color: _inkSoft)),
@@ -458,7 +464,7 @@ class DieselStockBanner extends StatelessWidget {
           ),
           if (!loading) ...[
             const SizedBox(height: Space.sm),
-            CoverChip(level: level),
+            CoverChip(level: level, fuelType: state.fuelType),
             const SizedBox(height: Space.md),
             // Days left, out of the dial's ten.
             GlowBar(fraction: fill, colors: [tone.from, tone.to], glow: tone.glow, onPanel: true, height: 8),
@@ -469,6 +475,7 @@ class DieselStockBanner extends StatelessWidget {
                 daysOfCover: state.daysOfCover,
                 windowDays: state.coverWindowDays,
                 today: state.today,
+                fuel: state.fuelType,
               )),
               style: const TextStyle(
                   fontSize: 12.5,
@@ -488,10 +495,14 @@ class DieselStockBanner extends StatelessWidget {
 /// and where its burn figure came from.
 class MachineUseCard extends StatelessWidget {
   const MachineUseCard(
-      {super.key, required this.use, required this.totalIssued});
+      {super.key,
+      required this.use,
+      required this.totalIssued,
+      this.fuelType = 'diesel'});
 
   final MachineUse use;
   final double totalIssued;
+  final String fuelType;
 
   @override
   Widget build(BuildContext context) {
@@ -532,7 +543,7 @@ class MachineUseCard extends StatelessWidget {
           GlowBar(fraction: share, colors: [tone.from, tone.to]),
           const SizedBox(height: Space.xs),
           Text(
-            '${use.fills} fill${use.fills == 1 ? '' : 's'} · ${(share * 100).round()}% of the diesel issued'
+            '${use.fills} fill${use.fills == 1 ? '' : 's'} · ${(share * 100).round()}% of the ${fuelType == 'petrol' ? 'petrol' : 'diesel'} issued'
             '${use.hired && use.ownerName != null ? ' · ${use.ownerName}' : ''}',
             style: theme.textTheme.labelSmall,
           ),

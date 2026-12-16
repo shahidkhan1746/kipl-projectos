@@ -1,10 +1,11 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Between, EntityManager, IsNull, Not, Repository } from 'typeorm'
+import { Between, DataSource, EntityManager, IsNull, Not, Repository } from 'typeorm'
 import { ProjectsService } from '../projects/projects.service'
-import { User } from '../users/user.entity'
+import { Project } from '../projects/project.entity'
+import { User, UserRole } from '../users/user.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
-import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry } from './fuel.entity'
+import { FuelEntry, FuelMachine, FuelSupplier, FuelSupplierEntry, FuelType } from './fuel.entity'
 import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelReportQueryDto, FuelSupplierDto, FuelVoidDto } from './fuel.dto'
 import { GENERATOR, MachineInput, matchLogbookName, meterText, normaliseName, readsMinutes, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
@@ -35,6 +36,26 @@ const litresText = (l: number) => `${l.toLocaleString('en-IN', { maximumFraction
  */
 const billKey = (b: string | null | undefined) => (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
 
+const ROLE_TITLES: Partial<Record<UserRole, string>> = {
+  [UserRole.SUPER_ADMIN]: 'Super Admin',
+  [UserRole.ADMIN]: 'Administrator',
+  [UserRole.PROJECT_MANAGER]: 'Project Manager',
+  [UserRole.ENGINEER]: 'Site Engineer',
+  [UserRole.ACCOUNTS]: 'Accounts',
+  [UserRole.QA_ENGINEER]: 'QA Engineer',
+  [UserRole.SUPERVISOR]: 'Supervisor',
+  [UserRole.HR_OFFICER]: 'HR Officer',
+  [UserRole.LIAISON_OFFICER]: 'Liaison Officer',
+  [UserRole.ACCOUNTANT]: 'Accountant',
+  [UserRole.FIELD_STAFF]: 'Field Staff',
+  [UserRole.VIEWER]: 'Viewer',
+}
+
+export interface ReportSignOff {
+  preparedBy: { name: string | null; title: string | null }
+  projectManager: { name: string | null; title: string }
+}
+
 @Injectable()
 export class FuelService {
   constructor(
@@ -44,14 +65,15 @@ export class FuelService {
     private readonly projects: ProjectsService,
     @InjectRepository(FuelSupplier) private readonly suppliers: Repository<FuelSupplier>,
     @InjectRepository(FuelSupplierEntry) private readonly supplierEntries: Repository<FuelSupplierEntry>,
+    @Optional() private readonly dataSource?: DataSource,
   ) {}
 
   /** Project checks here, not only in the guard: an empty assignment list must fail closed. */
-  async authorize(projectId: string, user: User) {
+  async authorize(projectId: string, user: User): Promise<Project> {
     if (!projectId || !user?.id) throw new ForbiddenException('An authenticated project context is required')
     const allowed = await this.projects.allowedProjectIds(user)
     if (allowed !== null && !allowed.includes(projectId)) throw new ForbiddenException('Not assigned to this project')
-    await this.projects.findById(projectId, user)
+    return this.projects.findById(projectId, user)
   }
 
   // ─── The register ─────────────────────────────────────────────────────────
@@ -77,7 +99,7 @@ export class FuelService {
       ? pumpAccount(
           { id: main.id, name: main.name, rate: n(main.rate) },
           supplierEntries.filter(e => e.supplierId === main.id).map(serialisePayment),
-          all.filter(e => e.entryType === 'receipt' && e.supplierId === main.id).map(serialise),
+          all.filter(e => e.entryType === 'receipt' && e.fuelType === 'diesel' && e.supplierId === main.id).map(serialise),
           summary.cover.diesel.dailyAverage,
         )
       : null
@@ -94,7 +116,8 @@ export class FuelService {
 
   /** One month of the register as a report: see fuel-report.ts. */
   async report(q: FuelReportQueryDto, user: User) {
-    await this.authorize(q.projectId, user)
+    const project = await this.authorize(q.projectId, user)
+    const fuel: FuelType = q.fuel ?? 'diesel'
     const today = siteToday()
     if (`${q.month}-01` > today) throw new BadRequestException('That month has not started yet')
     const { from, to } = monthBounds(q.month)
@@ -105,28 +128,94 @@ export class FuelService {
       this.suppliers.find({ where: { projectId: q.projectId }, order: { isDefault: 'DESC', name: 'ASC' } }),
       this.supplierEntries.find({ where: { projectId: q.projectId, voidedAt: IsNull() } }),
     ])
-    const [use, previousUse] = await Promise.all([
+    const [use, previousUse, signOff] = await Promise.all([
       this.logbookUse(q.projectId, from, to < today ? to : today, machines),
       this.logbookUse(q.projectId, prev.from, prev.to, machines),
+      this.resolveSignOff(q.projectId, project, user),
     ])
     const inputs = machines.map(machineInput)
     const entries = all.map(serialise)
-    const main = suppliers.find(x => x.isDefault && x.active) ?? null
+    const main = fuel === 'diesel' ? suppliers.find(x => x.isDefault && x.active) ?? null : null
     // Days of cover need the recent rate of issue, which the register's own summary gives.
     const recent = summarise(runLedger(entries, inputs), inputs, today, today, new Map(), today)
     const pump = main
       ? pumpAccount(
           { id: main.id, name: main.name, rate: n(main.rate) },
           supplierEntries.filter(e => e.supplierId === main.id).map(serialisePayment),
-          all.filter(e => e.entryType === 'receipt' && e.supplierId === main.id).map(serialise),
+          all.filter(e => e.entryType === 'receipt' && e.fuelType === 'diesel' && e.supplierId === main.id).map(serialise),
           recent.cover.diesel.dailyAverage,
         )
       : null
-    return monthlyReport({
-      month: q.month, today, entries, machines: inputs,
-      logbookUse: use, previousLogbookUse: previousUse, pump,
-      supplierNames: new Map(suppliers.map(x => [x.id, x.name])),
-    })
+    return {
+      ...monthlyReport({
+        fuel,
+        month: q.month, today, entries, machines: inputs,
+        logbookUse: use, previousLogbookUse: previousUse, pump,
+        supplierNames: new Map(suppliers.map(x => [x.id, x.name])),
+      }),
+      signOff,
+    }
+  }
+
+  /** Resolves the report preparer and project manager names for the bottom sign-off block. */
+  private async resolveSignOff(projectId: string, project: Project | null | undefined, user: User): Promise<ReportSignOff> {
+    let preparedTitle = text(user.designation) ?? (user.role ? ROLE_TITLES[user.role] ?? null : null)
+    let pmName = text(project?.manager?.name)
+    let pmTitle = text(project?.manager?.designation) ?? 'Project Manager'
+
+    if (this.dataSource) {
+      if (!text(user.designation) && user.id) {
+        try {
+          const rows = await this.dataSource.query(
+            `SELECT designation FROM employees WHERE user_id = $1 AND status = 'active' LIMIT 1`,
+            [user.id],
+          )
+          const empTitle = text(rows?.[0]?.designation)
+          if (empTitle) preparedTitle = empTitle
+        } catch { /* fall back to user role label */ }
+      }
+
+      if (!pmName) {
+        try {
+          const empRows = await this.dataSource.query(
+            `SELECT e.first_name, e.last_name, e.designation, u.name AS user_name
+             FROM employees e
+             LEFT JOIN users u ON u.id = e.user_id
+             WHERE e.project_id = $1 AND e.status = 'active'
+               AND (LOWER(COALESCE(e.designation, '')) LIKE '%project manager%' OR u.role = 'project_manager')
+             ORDER BY CASE WHEN u.role = 'project_manager' THEN 0 ELSE 1 END, e.first_name ASC
+             LIMIT 2`,
+            [projectId],
+          )
+          if (Array.isArray(empRows) && empRows.length === 1) {
+            const r = empRows[0]
+            pmName = text(r.user_name) ?? text([r.first_name, r.last_name].filter(Boolean).join(' '))
+            pmTitle = text(r.designation) ?? 'Project Manager'
+          } else {
+            const pmUsers = await this.dataSource.query(
+              `SELECT name, designation FROM users WHERE role = 'project_manager' AND is_active = true LIMIT 2`,
+            )
+            if (Array.isArray(pmUsers) && pmUsers.length === 1) {
+              pmName = text(pmUsers[0].name)
+              pmTitle = text(pmUsers[0].designation) ?? 'Project Manager'
+            } else {
+              const teamPm = await this.dataSource.query(
+                `SELECT name, title FROM team_members WHERE is_published = true AND LOWER(title) LIKE '%project manager%' ORDER BY sort_order ASC LIMIT 2`,
+              )
+              if (Array.isArray(teamPm) && teamPm.length === 1) {
+                pmName = text(teamPm[0].name)
+                pmTitle = text(teamPm[0].title) ?? 'Project Manager'
+              }
+            }
+          }
+        } catch { /* leave projectManager.name null when lookup is unavailable */ }
+      }
+    }
+
+    return {
+      preparedBy: { name: text(user.name), title: preparedTitle },
+      projectManager: { name: pmName, title: pmTitle },
+    }
   }
 
   /** Hours (plant) or km (vehicles) the Fleet logbook records per machine, matched by the names it goes by. */
@@ -193,22 +282,23 @@ export class FuelService {
       rate: null, amount: null, supplier: null, supplierId: null, billNo: null, machineId: null, operator: null, meterReading: null,
     } as Partial<FuelEntry>
 
+    const fuelType: FuelType = dto.fuelType ?? 'diesel'
     if (dto.entryType === 'adjustment') {
       if (litres === 0) throw new BadRequestException('Enter how many litres the stock is out by')
       if (!base.remarks) throw new BadRequestException('Say why the stock is being adjusted, for example "Opening stock" or "Stock check on 30 Nov"')
-      return { ...base, fuelType: dto.fuelType ?? 'diesel', litres }
+      return { ...base, fuelType, litres }
     }
     if (litres <= 0) throw new BadRequestException('Enter the litres')
 
     if (dto.entryType === 'receipt') {
-      const supplier = await this.supplierFor(dto)
+      const supplier = await this.supplierFor(dto, fuelType)
       let rate = n(dto.rate), amount = n(dto.amount)
-      // Bought from the pump with no price given: the pump's current price.
-      if (rate === null && amount === null && supplier?.rate) rate = Number(supplier.rate)
+      // Bought from the diesel pump with no price given: the pump's current diesel price.
+      if (fuelType === 'diesel' && rate === null && amount === null && supplier?.rate) rate = Number(supplier.rate)
       if (rate !== null && amount === null) amount = Math.round(rate * litres * 100) / 100
       if (amount !== null && rate === null) rate = Math.round((amount / litres) * 100) / 100
       return {
-        ...base, fuelType: dto.fuelType ?? 'diesel', litres, rate, amount,
+        ...base, fuelType, litres, rate, amount,
         supplier: supplier?.name ?? text(dto.supplier), supplierId: supplier?.id ?? null, billNo: text(dto.billNo),
       }
     }
@@ -233,13 +323,15 @@ export class FuelService {
    * its diesel from one pump. A supplier typed that is not on the list stays
    * as text and is not paid from any advance.
    */
-  private async supplierFor(dto: FuelEntryDto): Promise<FuelSupplier | null> {
+  private async supplierFor(dto: FuelEntryDto, fuelType: FuelType): Promise<FuelSupplier | null> {
     if (dto.supplierId) {
       const chosen = await this.suppliers.findOne({ where: { id: dto.supplierId, projectId: dto.projectId } })
       if (!chosen) throw new BadRequestException('That supplier is not on this project\'s list')
       return chosen
     }
     const named = text(dto.supplier)
+    // Petrol purchases without a named supplier stay cash/free-text rather than drawing down the diesel pump advance.
+    if (!named && fuelType !== 'diesel') return null
     const listed = await this.suppliers.find({ where: { projectId: dto.projectId, active: true } })
     if (!named) return listed.find(x => x.isDefault) ?? null
     return listed.find(x => normaliseName(x.name) === normaliseName(named)) ?? null
@@ -441,15 +533,16 @@ export class FuelService {
       if (linked) await entries.save(Object.assign(linked, { voidedAt: new Date(), voidedByName: log.reportedBy ?? null, voidReason: 'Diesel taken off the Fleet logbook entry' }))
       return null
     }
-    if (!linked) {
-      const first = await entries.findOne({ where: { projectId: log.projectId, voidedAt: IsNull() }, order: { date: 'ASC' } })
-      if (!first || log.date < first.date) return null
-    }
     const name = log.logType === 'plant' ? log.machineId : log.vehicle
     const machine = matchLogbookName(name, await machines.find({ where: { projectId: log.projectId } }))
+    const fuelType: FuelType = machine?.fuelType ?? 'diesel'
+    if (!linked) {
+      const first = await entries.findOne({ where: { projectId: log.projectId, fuelType, voidedAt: IsNull() }, order: { date: 'ASC' } })
+      if (!first || log.date < first.date) return null
+    }
     const meter = log.logType === 'plant' ? n(log.hourStart) : n(log.meterStart)
     const data: Partial<FuelEntry> = {
-      projectId: log.projectId, entryType: 'issue', fuelType: machine?.fuelType ?? 'diesel', date: log.date, litres,
+      projectId: log.projectId, entryType: 'issue', fuelType, date: log.date, litres,
       machineId: machine?.id ?? null, logbookMachine: text(name), operator: text(log.operator ?? log.driver) ?? machine?.operator ?? null,
       meterReading: meter, fleetLogId: log.id, remarks: 'Recorded through the Fleet logbook',
     }

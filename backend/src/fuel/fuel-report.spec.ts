@@ -226,4 +226,33 @@ describe('monthlyReport', () => {
     })
     expect(r.purchases.map(p => p.supplier)).toEqual(['HFS Hazratbal', 'Hazratbal Filling Station (renamed)'])
   })
+
+  it('builds a dedicated petrol monthly report isolated from diesel and pump advances', () => {
+    const withPetrol: MachineInput[] = [
+      ...machines,
+      { id: 'cutter', name: 'Honda Concrete Cutter', ownership: 'owned', fuelType: 'petrol', meterUnit: 'hours' },
+      { id: 'bike', name: 'Site Bike JK01', ownership: 'staff', ownerName: 'Bilal Ahmad', fuelType: 'petrol', meterUnit: 'km' },
+    ]
+    const mixed: ReportEntry[] = [
+      ...entries,
+      { id: 'pr1', entryType: 'receipt', fuelType: 'petrol', date: '2026-10-05', litres: 30, rate: 102, supplier: 'Nishat Pump', createdAt: '2026-10-05T08:00:00Z' },
+      { id: 'pi0', entryType: 'issue', fuelType: 'petrol', date: '2026-10-06', litres: 10, machineId: 'cutter', meterReading: 10, createdAt: '2026-10-06T09:00:00Z' },
+      { id: 'pi0b', entryType: 'issue', fuelType: 'petrol', date: '2026-10-20', litres: 10, machineId: 'cutter', meterReading: 20, createdAt: '2026-10-20T09:00:00Z' },
+      { id: 'pr2', entryType: 'receipt', fuelType: 'petrol', date: '2026-11-02', litres: 50, rate: 105, supplier: 'Nishat Pump', billNo: 'P-11', createdAt: '2026-11-02T08:00:00Z' },
+      { id: 'pi1', entryType: 'issue', fuelType: 'petrol', date: '2026-11-03', litres: 20, machineId: 'cutter', meterReading: 30, createdAt: '2026-11-03T09:00:00Z' },
+      { id: 'pi2', entryType: 'issue', fuelType: 'petrol', date: '2026-11-15', litres: 20, machineId: 'cutter', meterReading: 40, createdAt: '2026-11-15T09:00:00Z' },
+      { id: 'pi3', entryType: 'issue', fuelType: 'petrol', date: '2026-11-20', litres: 10, machineId: 'bike', createdAt: '2026-11-20T09:00:00Z' },
+    ]
+    const r = monthlyReport({ fuel: 'petrol', month: '2026-11', today: '2026-12-09', entries: mixed, machines: withPetrol, logbookUse: new Map(), previousLogbookUse: new Map(), pump })
+    expect(r.fuel).toBe('petrol')
+    // Pump account belongs strictly to diesel.
+    expect(r.pump).toBeNull()
+    expect(r.purchases.map(p => [p.billNo, p.litres, p.rate, p.supplier])).toEqual([['P-11', 50, 105, 'Nishat Pump']])
+    expect(r.summary.stock.petrol.opening).toBe(10)
+    expect(r.summary.stock.petrol.closing).toBe(10)
+    expect(r.machines.map(m => m.name)).toEqual(['Honda Concrete Cutter'])
+    expect(r.machines[0].rate).toBe(2) // 20 L burnt across 10 h (from 30 to 40 h)
+    expect(r.recoverable.staff.map(s => [s.person, s.vehicles, s.litres])).toEqual([['Bilal Ahmad', ['Site Bike JK01'], 10]])
+    expect(r.previous).toMatchObject({ month: '2026-10', received: 30, issued: 20, averageRate: 102 })
+  })
 })

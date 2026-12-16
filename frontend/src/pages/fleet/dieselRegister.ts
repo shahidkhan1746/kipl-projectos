@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf'
-import type { FuelSummary, PumpAccount, PumpLine, FuelMachine, FuelRegister, FuelRow, FuelWarning, MachineUse } from '@/api/fuel.api'
+import type { FuelSummary, FuelType, PumpAccount, PumpLine, FuelMachine, FuelRegister, FuelRow, FuelWarning, MachineUse } from '@/api/fuel.api'
 
 /** "2026-11" → the month's first day to its last, or to today if the month is still running. */
 export function monthRange(month: string, today: string) {
@@ -93,9 +93,9 @@ const addDays = (iso: string, n: number) => {
 }
 
 /** "About 1.7 days at 180 L a day, so around 25 Nov", or why there is no estimate. */
-export function coverText(cover: { dailyAverage: number | null; daysOfCover: number | null; windowDays: number }, today: string) {
+export function coverText(cover: { dailyAverage: number | null; daysOfCover: number | null; windowDays: number }, today: string, fuel: FuelType = 'diesel') {
   if (cover.dailyAverage === null || cover.daysOfCover === null) {
-    return cover.windowDays ? `No diesel issued in the last ${cover.windowDays} days, so no rate to go on` : 'Nothing recorded yet'
+    return cover.windowDays ? `No ${fuel} issued in the last ${cover.windowDays} days, so no rate to go on` : 'Nothing recorded yet'
   }
   const runOut = addDays(today, Math.floor(cover.daysOfCover))
   return `About ${cover.daysOfCover} day${cover.daysOfCover === 1 ? '' : 's'} at ${litres(cover.dailyAverage)} a day: runs out around ${shortDate(runOut)}`
@@ -135,19 +135,19 @@ export function dailySeries(reg: Pick<FuelRegister, 'from' | 'to' | 'entries' | 
  * read in litres per hour; vehicles on an odometer (tippers, cars) in km per
  * litre, their mileage, the way a driver reads it.
  */
-export function burnRate(m: Pick<MachineUse, 'meterRate' | 'logbookRate' | 'logbookUse' | 'litres' | 'meterUnit' | 'fills'> & Partial<Pick<MachineUse, 'kmPerLitre' | 'logbookKmPerLitre' | 'fillsWithoutMeter'>>) {
+export function burnRate(m: Pick<MachineUse, 'meterRate' | 'logbookRate' | 'logbookUse' | 'litres' | 'meterUnit' | 'fills'> & Partial<Pick<MachineUse, 'kmPerLitre' | 'logbookKmPerLitre' | 'fillsWithoutMeter'>>, fuel: FuelType = 'diesel') {
   // Readings were taken, but one is not enough: it takes two fills to measure between.
   const oneReading = m.fillsWithoutMeter !== undefined && m.fills - m.fillsWithoutMeter === 1
   if (m.meterUnit === 'km') {
     if (m.kmPerLitre != null) return { value: `${m.kmPerLitre} km/L`, basis: 'Mileage from the odometer at each fill' }
     if (m.logbookKmPerLitre != null) return { value: `${m.logbookKmPerLitre} km/L`, basis: `${m.logbookUse} km logged on ${m.litres} L. Only right if every trip is in the logbook` }
-    if (!m.fills) return { value: '—', basis: 'No diesel this month' }
+    if (!m.fills) return { value: '—', basis: `No ${fuel} this month` }
     return { value: 'Not known', basis: oneReading ? 'One odometer reading this month: the next fill with a reading gives the mileage' : 'Record the odometer at each fill' }
   }
   const unit = 'hr'
   if (m.meterRate !== null) return { value: `${m.meterRate} L/${unit}`, basis: 'From meter readings at each fill' }
   if (m.logbookRate !== null) return { value: `${m.logbookRate} L/${unit}`, basis: `${m.litres} L over ${m.logbookUse} logged hours. Only right if every working day is in the logbook` }
-  if (!m.fills) return { value: '—', basis: 'No diesel this month' }
+  if (!m.fills) return { value: '—', basis: `No ${fuel} this month` }
   return { value: 'Not known', basis: oneReading ? 'One hour meter reading this month: the next fill with a reading gives the burn' : 'Record the hour meter at each fill' }
 }
 
@@ -173,9 +173,63 @@ export function describeWarning(w: FuelWarning): string {
       const meter = w.meterUnit ? { meterUnit: w.meterUnit, meterMinutes: w.meterMinutes, name: w.name } : undefined
       return `${w.name}: the meter reads ${meterText(w.reading, meter)} on ${shortDate(w.date)}, lower than the ${meterText(w.previous, meter)} before it.`
     }
-    case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the diesel issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`
+    case 'unpriced_receipts': return `${w.count} ${w.fuelType} purchase${w.count === 1 ? '' : 's'} this month (${litres(w.litres)}) ha${w.count === 1 ? 's' : 've'} no rate, so the ${w.fuelType} issued cannot be fully costed. Edit ${w.count === 1 ? 'it' : 'them'} and enter the rate from the bill.`
     case 'unlisted_machine': return `${litres(w.litres)} went to "${w.logbookMachine}" from the Fleet logbook, which is not on the machine list. Add it, or add that name to the right machine.`
   }
+}
+
+/** Keeps only the register warnings that apply to diesel or petrol. */
+export function warningsForFuel(warnings: FuelWarning[], machines: Pick<FuelMachine, 'id' | 'fuelType'>[], fuel: FuelType): FuelWarning[] {
+  const fuelOf = new Map(machines.map(m => [m.id, m.fuelType]))
+  const out: FuelWarning[] = []
+  for (const w of warnings) {
+    if (w.kind === 'negative_stock' || w.kind === 'unpriced_receipts') {
+      if (w.fuelType === fuel) out.push(w)
+    } else if (w.kind === 'meter_backwards') {
+      if ((fuelOf.get(w.machineId) ?? 'diesel') === fuel) out.push(w)
+    } else if (w.kind === 'no_meter') {
+      const list = w.machines.filter(m => (fuelOf.get(m.machineId) ?? 'diesel') === fuel)
+      if (list.length) out.push({ kind: 'no_meter', machines: list })
+    } else if (w.kind === 'unlisted_machine') {
+      if (fuel === 'diesel') out.push(w)
+    }
+  }
+  return out
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** Groups hired-firm deductions and staff allowances strictly from one fuel's machines. */
+export function recoverableForFuel(
+  summary: Pick<FuelSummary, 'machines' | 'hiredOwners' | 'staff'>,
+  fuel: FuelType,
+): { hiredOwners: FuelSummary['hiredOwners']; staff: FuelSummary['staff'] } {
+  const otherHiredOrStaff = summary.machines.some(m => m.fuelType !== fuel && m.litres > 0 && (m.ownership === 'hired' || m.ownership === 'staff'))
+  if (fuel === 'diesel' && !otherHiredOrStaff) {
+    return { hiredOwners: summary.hiredOwners, staff: summary.staff }
+  }
+  const owners = new Map<string, FuelSummary['hiredOwners'][number]>()
+  const staffMap = new Map<string, FuelSummary['staff'][number]>()
+  for (const u of summary.machines) {
+    if (u.fuelType !== fuel || !u.litres) continue
+    if (u.ownership === 'hired') {
+      const key = u.ownerName?.trim() || 'Hire firm not named'
+      const o = owners.get(key) ?? { ownerName: key, litres: 0, cost: 0, machines: [] }
+      o.litres = r2(o.litres + u.litres)
+      o.cost = o.cost === null || u.cost === null ? null : r2(o.cost + u.cost)
+      o.machines.push(u.name)
+      owners.set(key, o)
+    } else if (u.ownership === 'staff') {
+      const key = u.ownerName?.trim() || u.operator?.trim() || 'Staff member not named'
+      const p = staffMap.get(key) ?? { person: key, litres: 0, fills: 0, cost: 0, vehicles: [] }
+      p.litres = r2(p.litres + u.litres)
+      p.fills += u.fills
+      p.cost = p.cost === null || u.cost === null ? null : r2(p.cost + u.cost)
+      p.vehicles.push(u.name)
+      staffMap.set(key, p)
+    }
+  }
+  return { hiredOwners: [...owners.values()], staff: [...staffMap.values()] }
 }
 
 const csvCell = (v: unknown) => {
@@ -184,10 +238,11 @@ const csvCell = (v: unknown) => {
 }
 
 /** The register as a spreadsheet, the same columns as the paper log plus what the paper never had. */
-export function registerCsv(reg: FuelRegister) {
+export function registerCsv(reg: FuelRegister, fuel?: FuelType) {
   const machines = new Map(reg.machines.map(m => [m.id, m]))
   const head = ['Date', 'Fuel', 'Entry', 'Machine / supplier', 'Operator', 'Litres in', 'Litres out', 'Balance', 'Meter reading', 'Rate (₹/L)', 'Amount (₹)', 'Cost at average rate (₹)', 'Remarks', 'Recorded by']
-  const rows = reg.entries.map(r => {
+  const list = fuel ? reg.entries.filter(r => r.fuelType === fuel) : reg.entries
+  const rows = list.map(r => {
     const change = r.entryType === 'issue' ? -r.litres : r.litres
     return [r.date, r.fuelType, ENTRY_LABEL[r.entryType], rowParty(r, machines), r.operator ?? '',
       change > 0 ? change : '', change < 0 ? -change : '', r.balance, meterText(r.meterReading, r.machineId ? machines.get(r.machineId) : undefined), r.rate ?? '', r.amount ?? '', r.cost ?? '',
@@ -202,11 +257,13 @@ const NAVY = '#0a1e28', INK = '#0f172a', BODY = '#334155', MUTED = '#64748b', RU
 const W = 297, H = 210, M = 12, BOTTOM = H - 15
 
 /** The month's register on A4 landscape, for the site file and for signing. */
-export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string; month: string; generatedBy?: string; now?: Date }) {
+export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string; month: string; generatedBy?: string; now?: Date; fuel?: FuelType }) {
+  const fuel: FuelType = opts.fuel ?? 'diesel'
+  const fuelCap = fuel === 'petrol' ? 'Petrol' : 'Diesel'
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   const machines = new Map(reg.machines.map(m => [m.id, m]))
   const now = opts.now ?? new Date()
-  const title = `Diesel register · ${monthLabel(opts.month)}`
+  const title = `${fuelCap} register · ${monthLabel(opts.month)}`
   let y = 0
 
   const header = () => {
@@ -222,7 +279,9 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
   header()
 
   // Summary line: what the month did to stock.
-  const d = reg.summary.stock.diesel, t = reg.summary.totals.diesel
+  const d = reg.summary.stock[fuel], t = reg.summary.totals[fuel]
+  const filteredEntries = reg.entries.filter(r => r.fuelType === fuel)
+  const { hiredOwners, staff } = recoverableForFuel(reg.summary, fuel)
   const boxes: [string, string][] = [
     ['Opening stock', litres(d.opening)], ['Purchased', `${litres(t.received)}${t.receivedAmount ? ` · ${pdfRupees(t.receivedAmount)}` : ''}`],
     // A cost for only part of the issues must not print as the month's cost.
@@ -264,7 +323,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
   tableHeader()
   pdf.setFont('helvetica', 'italic'); pdf.setFontSize(7.5); pdf.setTextColor(MUTED)
   pdf.text(`Brought forward: ${litres(d.opening)}`, M + 1.5, y + 4.5); y += 6.5
-  for (const r of reg.entries) {
+  for (const r of filteredEntries) {
     pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5)
     const cells = cols.map(c => pdf.splitTextToSize(c.get(r), c.w - 3) as string[])
     const h = Math.max(...cells.map(c => c.length)) * 3.3 + 3
@@ -279,38 +338,38 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
     y += h
     pdf.setDrawColor(RULE); pdf.line(M, y, W - M, y)
   }
-  if (!reg.entries.length) { pdf.setFont('helvetica', 'normal'); pdf.setTextColor(MUTED); pdf.text('No diesel moved this month.', M + 1.5, y + 5); y += 8 }
+  if (!filteredEntries.length) { pdf.setFont('helvetica', 'normal'); pdf.setTextColor(MUTED); pdf.text(`No ${fuel} moved this month.`, M + 1.5, y + 5); y += 8 }
 
   // Per machine, and what went into hired machines. Staff vehicles are not
   // machines: they get their own line below.
-  const used = reg.summary.machines.filter(m => m.fills && m.ownership !== 'staff')
+  const used = reg.summary.machines.filter(m => m.fuelType === fuel && m.fills && m.ownership !== 'staff')
   if (used.length) {
     if (y + 12 + used.length * 5 > BOTTOM) { pdf.addPage(); header() }
     y += 7
     pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(NAVY); pdf.text('BY MACHINE', M, y); y += 4.5
     pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(BODY)
     for (const m of used) {
-      const rate = burnRate(m)
+      const rate = burnRate(m, fuel)
       pdf.text(`${m.name}${m.ownership === 'hired' ? ` (hired from ${m.ownerName})` : ''}`, M, y)
       pdf.text(`${litres(m.litres)} in ${m.fills} fill${m.fills === 1 ? '' : 's'}`, M + 110, y)
       pdf.text(rate.value === '—' ? '' : `${rate.value}`, M + 160, y)
       pdf.text(m.cost ? pdfRupees(m.cost) : '', M + 200, y)
       y += 4.5
     }
-    for (const o of reg.summary.hiredOwners) {
+    for (const o of hiredOwners) {
       pdf.setFont('helvetica', 'bold'); pdf.text(`Into ${o.ownerName}'s machines: ${litres(o.litres)}${o.cost ? ` (${pdfRupees(o.cost)})` : ''}. Check against their bill.`, M, y + 1.5); y += 5
     }
   }
-  if (reg.summary.staff.length) {
-    if (y + 10 + reg.summary.staff.length * 5 > BOTTOM) { pdf.addPage(); header() }
+  if (staff.length) {
+    if (y + 10 + staff.length * 5 > BOTTOM) { pdf.addPage(); header() }
     y += 4
     pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(NAVY); pdf.text('GIVEN TO STAFF', M, y); y += 4.5
     pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(BODY)
-    for (const p of reg.summary.staff) { pdf.text(staffLine(p, true), M, y); y += 4.5 }
+    for (const p of staff) { pdf.text(staffLine(p, true), M, y); y += 4.5 }
   }
 
-  // The advance with the pump, as it stands today.
-  if (reg.pump) {
+  // The advance with the pump, as it stands today (diesel pump account).
+  if (fuel === 'diesel' && reg.pump) {
     if (y + 14 > BOTTOM) { pdf.addPage(); header() }
     y += 4
     pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(NAVY); pdf.text('PUMP ACCOUNT', M, y); y += 4.5
@@ -338,7 +397,7 @@ export function renderRegisterPdf(reg: FuelRegister, opts: { projectName: string
   return pdf
 }
 
-export const registerFileName = (month: string, ext: 'pdf' | 'csv') => `KIPL-diesel-register-${month}.${ext}`
+export const registerFileName = (month: string, ext: 'pdf' | 'csv', fuel: FuelType = 'diesel') => `KIPL-${fuel}-register-${month}.${ext}`
 
 // ─── The pump account ──────────────────────────────────────────────────────
 
