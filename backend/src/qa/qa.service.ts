@@ -14,6 +14,8 @@ import { ConcreteGrade } from './dto/concrete-prediction.dto'
 import { resolveListLimit } from '../common/list-limit'
 import { cubeStage, cubeAtRisk, type CubeStage } from './cube-status'
 import { cubeAcceptance } from './cube-acceptance'
+import { QaEquipmentService } from './qa-equipment.service'
+import { calibrationOn } from './ctm-calibration'
 
 /** A photo set on one NCR, at raising or at closing. */
 const MAX_NCR_PHOTOS = 10
@@ -164,6 +166,7 @@ export class QaService {
     @Optional() private readonly concretePredictor?: ConcreteStrengthPredictorService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly storage?: StorageService,
+    @Optional() private readonly equipment?: QaEquipmentService,
   ) {}
 
   // ── Seed default checklists ─────────────────────────────
@@ -426,6 +429,9 @@ export class QaService {
     // IS 456 judges results in groups of four per grade, so acceptance is
     // worked out over the whole register before any filter narrows it.
     const acceptance = cubeAcceptance(rows)
+    // Each break against the site CTM's calibrations: a strength off a
+    // machine out of calibration can be set aside.
+    const ctm = this.equipment ? await this.equipment.siteCtmCalibrations(projectId) : { equipment: null, calibrations: [] }
     const items = rows.map(row => ({
       ...row,
       stage: cubeStage(row, today),
@@ -436,6 +442,10 @@ export class QaService {
       register: {
         cubes7d: registerCubes([row.load7d1Kn, row.load7d2Kn, row.load7d3Kn], [row.weight7d1G, row.weight7d2G, row.weight7d3G]),
         cubes28d: registerCubes([row.load28d1Kn, row.load28d2Kn, row.load28d3Kn], [row.weight28d1G, row.weight28d2G, row.weight28d3G]),
+      },
+      ctm: {
+        break7d: row.break7dDate ? calibrationOn(ctm.calibrations, row.break7dDate) : null,
+        break28d: row.break28dDate ? calibrationOn(ctm.calibrations, row.break28dDate) : null,
       },
     }))
 

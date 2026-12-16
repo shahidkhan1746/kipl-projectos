@@ -240,6 +240,7 @@ void main() {
   );
 
   final seed = QaState(
+    labCtm: const LabCtm(name: 'Compression testing machine', capacityKn: 2000, level: 'none'),
     inspections: const [inspection],
     ncrs: ncrs,
     cubes: cubes,
@@ -317,6 +318,15 @@ void main() {
   /// The cube register's own list, to scroll it rather than drag a row.
   Finder cubeList() => find.descendant(of: find.byType(CubeRegister), matching: find.byType(Scrollable)).first;
 
+  /// Opens a set's sheet: the panel's dials put the list below the fold, so
+  /// the row is scrolled to first.
+  Future<void> openCube(WidgetTester t, String title) async {
+    await t.scrollUntilVisible(find.text(title), 200, scrollable: cubeList());
+    await t.pumpAndSettle();
+    await t.tap(find.text(title));
+    await t.pumpAndSettle();
+  }
+
   /// Scrolls the open sheet until [f] is built and wholly on screen. Partly
   /// is not enough: a button whose centre is below the screen's edge takes no tap.
   Future<void> reveal(WidgetTester t, Finder f) async {
@@ -333,6 +343,15 @@ void main() {
     await withClock(Clock.fixed(today), () async {
       await open(t, tab: 'Cubes');
       expect(find.text('2 breaks due'), findsOneWidget);
+      // A dial per grade the project pours, and the CTM's calibration.
+      expect(find.text('M25 · ≥ 28.5'), findsOneWidget);
+      expect(find.text('M30 · ≥ 34'), findsOneWidget);
+      expect(find.text('CTM: No calibration recorded'), findsOneWidget);
+      await snap(t, 'qa_cubes');
+
+      // The whole list on a tall screen, to read its order.
+      t.view.physicalSize = const Size(390, 2400);
+      await t.pumpAndSettle();
       expect(find.text('7-day break overdue 2 d'), findsOneWidget);
       expect(find.text('28-day break due'), findsOneWidget);
       // The two due sets lead the list, the overdue one first.
@@ -340,16 +359,14 @@ void main() {
       final dueToday = t.getTopLeft(find.text('C-019 · M30')).dy;
       expect(overdue, lessThan(dueToday));
       // Cast yesterday, so it is curing: it sits below the work, not on top.
-      expect(find.text('C-022 · M25'), findsNothing);
-      await snap(t, 'qa_cubes');
+      expect(t.getTopLeft(find.text('C-022 · M25')).dy, greaterThan(dueToday));
     });
   });
 
   testWidgets('cubes — a break, its strengths as typed, and an outlier', (t) async {
     await withClock(Clock.fixed(today), () async {
       await open(t, tab: 'Cubes');
-      await t.tap(find.text('C-021 · M25'));
-      await t.pumpAndSettle();
+      await openCube(t, 'C-021 · M25');
       expect(find.text('Record the 7-day break'), findsOneWidget);
 
       await t.enterText(find.byKey(const ValueKey('load0')), '27');
@@ -469,8 +486,7 @@ void main() {
   testWidgets('cubes — two loads are not a set', (t) async {
     await withClock(Clock.fixed(today), () async {
       await open(t, tab: 'Cubes');
-      await t.tap(find.text('C-021 · M25'));
-      await t.pumpAndSettle();
+      await openCube(t, 'C-021 · M25');
       await t.enterText(find.byKey(const ValueKey('load0')), '585');
       await t.enterText(find.byKey(const ValueKey('load1')), '600');
       await t.pumpAndSettle();
@@ -542,8 +558,7 @@ void main() {
   testWidgets('cubes — a register line: weights, densities, and UEED yet to sign', (t) async {
     await withClock(Clock.fixed(today), () async {
       await open(t, tab: 'Cubes', state: book);
-      await t.tap(find.text('S.No 24 · REG-024 · M30'));
-      await t.pumpAndSettle();
+      await openCube(t, 'S.No 24 · REG-024 · M30');
       expect(find.text('Cube 1: 8240 g, 2.441 g/cm³'), findsOneWidget);
       expect(find.text('Cube 3: 8271 g, 2.451 g/cm³'), findsOneWidget);
       expect(find.text('KIPL signed'), findsNWidgets(2));
@@ -564,8 +579,6 @@ void main() {
   testWidgets('cubes — IS 456 judges groups of four, not each set against fck', (t) async {
     await withClock(Clock.fixed(today), () async {
       await open(t, tab: 'Cubes', state: failing);
-      // Every one of F-1 to F-4 reached 25, and their group still fails.
-      expect(find.text('Group 1 fails'), findsWidgets);
       expect(find.text('2 fail IS 456'), findsOneWidget);
       expect(find.textContaining('0 of 1 group of four meet'), findsOneWidget);
       expect(find.text('Does not comply'), findsOneWidget);
@@ -573,6 +586,14 @@ void main() {
       expect(find.text('1 result under 22 MPa'), findsOneWidget);
       expect(find.textContaining('IS 456 16.4'), findsOneWidget);
       await snap(t, 'qa_cubes_is456');
+
+      // Every one of F-1 to F-4 reached 25, and their group still fails: on
+      // the rows, below the panel, read on a tall screen.
+      t.view.physicalSize = const Size(390, 2400);
+      await t.pumpAndSettle();
+      expect(find.text('Group 1 fails'), findsNWidgets(4));
+      t.view.physicalSize = const Size(390, 844);
+      await t.pumpAndSettle();
 
       await t.scrollUntilVisible(find.text('F-5 · M25'), 200, scrollable: cubeList());
       await t.pumpAndSettle();

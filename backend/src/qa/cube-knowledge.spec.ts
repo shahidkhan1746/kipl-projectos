@@ -1,4 +1,4 @@
-import { cubeDoc, CubeTestRow } from './cube-knowledge'
+import { cubeDoc, CubeTestRow, equipmentDoc } from './cube-knowledge'
 
 // S.No 24 of the site's handwritten register, as the database returns it.
 const row: CubeTestRow = {
@@ -57,5 +57,21 @@ describe('cubeDoc', () => {
     expect(d.text).toContain('Cube 1: failure load 510 kN, compressive strength 22.67 N/mm²')
     expect(d.text).toContain('Predicted 28-day strength from the 7-day result: 34.60 N/mm²')
     expect(d.text).toContain('28-day test: due 13 Oct 2026, not yet tested.')
+  })
+})
+
+describe('equipmentDoc', () => {
+  const ctm = { id: 'e1', project_id: 'p', name: 'Compression testing machine', make: 'AIMIL', model: null, serial_no: 'CTM-01', capacity_kn: '2000.0', location: 'Site lab', active: true }
+
+  it('says whether the CTM is in calibration, and lists its certificates', () => {
+    const d = equipmentDoc(ctm, [{ calibrated_on: '2026-10-15', valid_until: '2027-10-14', agency: 'NABL lab', certificate_no: 'C-123', remarks: null }], '2026-12-16')
+    expect(d.sourceId).toBe('qa_eq_e1')
+    expect(d.text).toContain('AIMIL, serial CTM-01, capacity 2000 kN, at Site lab')
+    expect(d.text).toContain('In calibration as of 16 Dec 2026: calibrated 15 Oct 2026, valid until 14 Oct 2027.')
+    expect(d.text).toContain('15 Oct 2026 to 14 Oct 2027, by NABL lab, certificate C-123')
+  })
+
+  it('says plainly when nothing is recorded', () => {
+    expect(equipmentDoc(ctm, [], '2026-12-16').text).toContain('No calibration has been recorded')
   })
 })

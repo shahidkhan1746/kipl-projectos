@@ -10,7 +10,7 @@ import { StorageService } from '../storage/storage.service'
 import { RagSanitizer } from './utils/rag-sanitizer.util'
 import { loadVscDocs, VSC_KNOWLEDGE_TYPES } from '../vsc/vsc-knowledge-loader'
 import { updateDoc } from '../project-updates/update-knowledge'
-import { cubeDoc } from '../qa/cube-knowledge'
+import { cubeDoc, equipmentDoc } from '../qa/cube-knowledge'
 
 // Parsers load on first use, not at boot: between them they cost ~5 s of CPU
 // on every free-tier wake, and only document indexing ever needs them.
@@ -856,6 +856,23 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       this.logger.error('Failed to index the cube register:', err)
     }
 
+    // 26. The site lab's CTM and its calibrations.
+    try {
+      const params: any[] = []
+      let where = ''
+      if (projectId) { where = ` WHERE project_id = $1`; params.push(projectId) }
+      const machines = await this.dataSource.query(`SELECT * FROM qa_equipment${where}`, params)
+      for (const e of machines) {
+        const cals = await this.dataSource.query(`SELECT * FROM qa_calibrations WHERE equipment_id = $1`, [e.id])
+        const d = equipmentDoc(e, cals)
+        await this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+        totalSources++
+      }
+      if (machines.length) details.push(`Indexed ${machines.length} lab machine${machines.length === 1 ? '' : 's'} (CTM calibrations)`)
+    } catch (err) {
+      this.logger.error('Failed to index the lab equipment:', err)
+    }
+
     return { indexedSources: totalSources, details }
   }
 
@@ -885,7 +902,7 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       fleet_log: 'fleet', om_log: 'om_log', om_event: 'om_event', om_pm_task: 'om_pm',
       boq_item: 'boq', task: 'task', ncr: 'ncr',
       vsc_work: 'vsc_work', vsc_daily: 'vsc_daily', vsc_test: 'vsc_test', vsc_event: 'vsc_event',
-      project_update: 'update', cube_test: 'cube',
+      project_update: 'update', cube_test: 'cube', qa_equipment: 'qa_eq',
     }
     return prefix[type] ? `${prefix[type]}_${id}` : null
   }
@@ -907,6 +924,11 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       const u = await one(`SELECT * FROM project_updates WHERE id = $1`); if (!u) return 0
       const d = updateDoc(u)
       return this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+    }
+    if (type === 'qa_equipment') {
+      const e = await one(`SELECT * FROM qa_equipment WHERE id = $1`); if (!e) return 0
+      const d = equipmentDoc(e, await this.dataSource.query(`SELECT * FROM qa_calibrations WHERE equipment_id = $1`, [id]))
+      return this.indexText(d.text, { projectId: d.projectId ?? projectIdHint, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
     }
     if (type === 'cube_test') {
       const c = await one(`SELECT * FROM qa_cube_tests WHERE id = $1`); if (!c) return 0

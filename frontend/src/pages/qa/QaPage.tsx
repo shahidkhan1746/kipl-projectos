@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckSquare, Plus, Warning, ClipboardText, X, Flask, Cube, Trash, CheckCircle, ArrowRight } from '@phosphor-icons/react'
 import { qaApi } from '@/api/qa.api'
@@ -12,11 +13,15 @@ import { formatDate } from '@/lib/date'
 import { listOf } from '@/lib/listOf'
 import {
   cubeCreatePayload, cubeBreakPayload, cubeBreakLoads, cubeLoads, strengthMpa, hasOutlier, num,
-  acceptanceGrades, acceptanceBadge, sigmaNote, breakFormProblems, type Tone,
+  acceptanceGrades, acceptanceBadge, sigmaNote, breakFormProblems, PROJECT_GRADES, type Tone, type LabMachine,
   type CubeRow, type CubeStage,
 } from './cubeContract'
 import { toast } from '@/lib/notify'
 import { CubeRegisterBook, RegisterEntryModal, WeightInput, SignBoxes, type SignField } from './CubeRegisterBook'
+import { QaCubeHero } from './QaCubeHero'
+
+/** Who records breaks, calibrations and register entries (the server's QA_ROLES). */
+const QA_MANAGE = ['super_admin', 'admin', 'project_manager', 'engineer', 'qa_engineer']
 
 const C = {
   card:'#fff', border:'#e2e8f0', text1:'#0f172a', text2:'#475569', text3:'#94a3b8',
@@ -50,7 +55,8 @@ const SEV_STYLE: Record<string,any> = {
   critical: { bg:'#450a0a', color:'#fca5a5' },
 }
 
-const CONCRETE_GRADES = ['M15', 'M20', 'M25', 'M30', 'M35', 'M40']
+/** The grades this project pours (M25 and M30); the server still knows the rest. */
+const CONCRETE_GRADES: readonly string[] = PROJECT_GRADES
 const GRADE_FCK: Record<string, number> = {
   M15: 15, M20: 20, M25: 25, M30: 30, M35: 35, M40: 40,
 }
@@ -91,6 +97,7 @@ function serverMessage(e: unknown): string | undefined {
 
 export default function QaPage() {
   const { activeProjectId, user } = useAuthStore()
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const [tab, setTab]               = useState<Tab>('inspections')
   const [showInsp, setShowInsp]     = useState(false)
@@ -301,6 +308,13 @@ export default function QaPage() {
   const inspList = listOf<QaRow>(inspections)
   const ncrList  = listOf<QaRow>(ncrs)
   const cubeList = listOf<CubeRow>(cubeTests)
+  // The site lab's CTM and its calibrations, for the dial and the CTM dialog.
+  const { data: equipmentData } = useQuery({
+    queryKey: ['qa-equipment', activeProjectId],
+    queryFn: () => qaApi.equipment(activeProjectId!).then(r => r.data),
+    enabled: !!activeProjectId && tab === 'cubes',
+  })
+  const labMachines = listOf<LabMachine>(equipmentData)
 
   // stage is derived server-side (backend/src/qa/cube-status.ts) from three
   // status columns and the two due dates, so there is one definition of
@@ -598,6 +612,17 @@ export default function QaPage() {
               </Button>
             </div>
           </div>
+
+          {activeProjectId && !cubeError && (
+            <QaCubeHero
+              rows={cubeList}
+              grades={gradeAcceptance}
+              machines={labMachines}
+              canManage={QA_MANAGE.includes(user?.role ?? '')}
+              projectId={activeProjectId}
+              onReport={() => navigate(`/reports/quality?month=${new Date().toISOString().slice(0, 7)}`)}
+            />
+          )}
 
           {gradeAcceptance.length > 0 && (
             <div style={{ background:C.card, borderRadius:16, border:'1.5px solid '+C.border, padding:'14px 18px', boxShadow:'0 1px 6px rgba(0,0,0,0.05)', display:'flex', flexDirection:'column', gap:12 }}>

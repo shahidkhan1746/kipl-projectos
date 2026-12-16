@@ -213,4 +213,42 @@ void main() {
       expect(q.containsKey('signedKipl'), isFalse);
     });
   });
+
+  group('dials and the CTM', () {
+    test('a grade with no results is judged by the Table 8 limits', () {
+      final m25 = StrengthMeter.of('M25', null);
+      expect([m25.fck, m25.groupMin, m25.individualMin, m25.mean, m25.level], [25, 28.5, 22, null, 'unknown']);
+      expect(StrengthMeter.of('M30', null).groupMin, 34);
+      expect([m25.min, m25.max], [15, 40]);
+    });
+
+    test('the latest group is read against the server\'s limits', () {
+      final m30 = GradeAcceptance.fromJson({
+        'grade': 'M30', 'fck': 30, 'sigma': 5, 'sigmaSource': 'assumed', 'results': 4, 'groupMinMean': 34, 'individualMin': 27, 'verdict': 'complies',
+        'groups': [{'number': 1, 'sampleIds': ['a', 'b', 'c', 'd'], 'mean': 35.03, 'complete': true, 'complies': true}],
+      });
+      final m = StrengthMeter.of('M30', m30);
+      expect([m.mean, m.filled, m.group, m.level], [35.03, 4, 1, 'good']);
+      expect(m.at(m.min), 0);
+      expect(m.at(m.max), 1);
+    });
+
+    test('the site CTM and each break\'s calibration', () {
+      final ctm = LabCtm.site([
+        {'kind': 'ctm', 'active': false, 'name': 'Old'},
+        {'kind': 'ctm', 'active': true, 'name': 'Compression testing machine', 'capacityKn': '2000.0', 'calibrations': [{}],
+          'now': {'status': 'valid', 'level': 'ok', 'daysLeft': 302, 'calibration': {'validUntil': '2027-10-14'}}},
+      ])!;
+      expect(ctm.statusText, 'In calibration to 14/10/2027');
+      expect(ctm.capacityKn, 2000);
+      expect(LabCtm.site([]), isNull);
+      final c = CubeTest.fromJson({
+        'id': 'x', 'sampleCode': 'X', 'grade': 'M30', 'castDate': '2026-09-15', 'stage': 'PASSED',
+        'ctm': {'break7d': {'status': 'before_first'}, 'break28d': {'status': 'valid'}},
+      });
+      expect(calibrationProblem(c.ctm7d), 'Before the CTM\'s first calibration');
+      expect(calibrationProblem(c.ctm28d), isNull);
+      expect(cubeGrades, ['M25', 'M30']);
+    });
+  });
 }

@@ -37,6 +37,8 @@ class ApiEndpoints {
   // /diary/upload is not), and the concrete cube register.
   static const String qaUpload = '/qa/upload';
   static const String qaCubeTests = '/qa/cube-tests';
+  /// The site lab's CTM and its calibrations.
+  static const String qaEquipment = '/qa/equipment';
 
   // Projects
   static const String projects = '/projects';

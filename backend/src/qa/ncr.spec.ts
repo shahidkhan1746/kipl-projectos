@@ -205,7 +205,7 @@ describe('NCR follow-through', () => {
 describe('QA photo upload', () => {
   const env = process.env.NODE_ENV
   afterEach(() => { process.env.NODE_ENV = env })
-  const controller = (url: string) => new QaController({} as any, {} as any, { upload: jest.fn(async () => ({ url, key: 'k' })) } as any)
+  const controller = (url: string) => new QaController({} as any, {} as any, { upload: jest.fn(async () => ({ url, key: 'k' })) } as any, {} as any)
   const file = { mimetype: 'image/jpeg', originalname: 'qa.jpg', buffer: Buffer.from('x') }
 
   it('returns a durable link', async () => {

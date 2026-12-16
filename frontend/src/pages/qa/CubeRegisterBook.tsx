@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { formatDate } from '@/lib/date'
 import {
-  registerLines, registerOrder, ageDays, num, densityGcc, parseWeight,
+  registerLines, registerOrder, ageDays, num, densityGcc, parseWeight, calibrationProblem,
   registerEntryForm, registerEntryPayload, registerEntryProblems,
   type CubeRow, type RegisterCube, type RegisterEntryForm,
 } from './cubeContract'
@@ -142,7 +142,13 @@ function SetRows({ c, badge, onRecord, onEdit, onDelete, onSign, busy }: {
           {li === 0 && (
             <td rowSpan={3} style={block({ whiteSpace: 'normal' })}>
               <div style={{ fontSize: 10, fontWeight: 700, color: C.ink3 }}>{a.age === '7d' ? '7-DAY' : '28-DAY'}</div>
-              {tested ? formatDate(a.broke as string) : (
+              {tested ? <>
+                {formatDate(a.broke as string)}
+                {(() => {
+                  const problem = calibrationProblem(a.age === '7d' ? c.ctm?.break7d : c.ctm?.break28d)
+                  return problem && <div style={{ marginTop: 3, fontSize: 10, fontWeight: 700, color: C.amber }} title={problem}>⚠ CTM not verified</div>
+                })()}
+              </> : (
                 <>
                   <div style={{ fontSize: 11, color: C.ink2 }}>Due {a.due ? formatDate(a.due) : '—'}</div>
                   <button type="button" onClick={() => onRecord(a.age, c)}

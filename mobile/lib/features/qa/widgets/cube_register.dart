@@ -10,6 +10,7 @@ import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
+import '../../../shared/widgets/zone_dial.dart';
 import '../cube_contract.dart';
 import '../qa_provider.dart';
 
@@ -179,7 +180,7 @@ class CubeRegister extends ConsumerWidget {
                       InlineErrorBanner(message: state.cubesError!, onRetry: notifier.fetchCubeTests),
                       const SizedBox(height: Space.sm),
                     ],
-                    CubePanel(cubes: state.cubes, acceptance: state.cubeAcceptance, today: today),
+                    CubePanel(cubes: state.cubes, acceptance: state.cubeAcceptance, today: today, ctm: state.labCtm),
                     for (final g in state.cubeAcceptance) ...[
                       const SizedBox(height: Space.sm),
                       GradeAcceptanceCard(grade: g, cubes: state.cubes),
@@ -220,11 +221,14 @@ class CubeRegister extends ConsumerWidget {
 /// The register at a glance: breaks due, sets at risk, and how the concrete
 /// stands under IS 456.
 class CubePanel extends StatelessWidget {
-  const CubePanel({super.key, required this.cubes, required this.acceptance, required this.today});
+  const CubePanel({super.key, required this.cubes, required this.acceptance, required this.today, this.ctm});
 
   final List<CubeTest> cubes;
   final List<GradeAcceptance> acceptance;
   final DateTime today;
+
+  /// The site lab's CTM; null when none is recorded.
+  final LabCtm? ctm;
 
   @override
   Widget build(BuildContext context) {
@@ -283,6 +287,16 @@ class CubePanel extends StatelessWidget {
             ),
           ],
           const SizedBox(height: Space.md),
+          // A strength dial per grade the project pours, as on the website.
+          Row(
+            children: [
+              for (final g in cubeGrades)
+                Expanded(child: Center(child: _StrengthDial(meter: StrengthMeter.of(g, acceptance.where((a) => a.grade == g).firstOrNull)))),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          _CtmLine(ctm: ctm, unverified: cubes.fold(0, (n, c) => n + (calibrationProblem(c.ctm7d) != null ? 1 : 0) + (calibrationProblem(c.ctm28d) != null ? 1 : 0))),
+          const SizedBox(height: Space.md),
           GlassStatRow(stats: [
             GlassStat('7-day due', '$due7', tone: due7 > 0 ? PanelAccent.amber : PanelInk.ink),
             GlassStat('28-day due', '$due28', tone: due28 > 0 ? PanelAccent.amber : PanelInk.ink),
@@ -291,6 +305,75 @@ class CubePanel extends StatelessWidget {
           ]),
         ],
       ),
+    );
+  }
+}
+
+/// A grade's latest IS 456 group against its two limits.
+class _StrengthDial extends StatelessWidget {
+  const _StrengthDial({required this.meter});
+
+  final StrengthMeter meter;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = meter;
+    final tone = switch (m.level) {
+      'good' => PanelTone.good,
+      'watch' => PanelTone.watch,
+      'low' => PanelTone.low,
+      _ => PanelTone.neutral,
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PanelEyebrow('${m.grade} · ≥ ${_fck(m.groupMin)}'),
+        ZoneDial(
+          width: 156,
+          fraction: m.mean == null ? 0 : m.at(m.mean!),
+          zones: [
+            (0.0, m.at(m.individualMin), const Color(0x52EF4444)),
+            (m.at(m.individualMin), m.at(m.groupMin), const Color(0x52F59E0B)),
+            (m.at(m.groupMin), 1.0, const Color(0x4710B981)),
+          ],
+          tone: tone,
+          labels: [for (final v in [m.min, m.fck, m.max]) (m.at(v), _fck(v))],
+          reading: m.mean == null ? '—' : m.mean!.toStringAsFixed(2),
+          caption: m.mean == null ? 'no 28-day results' : 'group ${m.group}, ${m.filled} of 4',
+          semantics: m.mean == null
+              ? '${m.grade}: no 28-day results yet'
+              : '${m.grade}: group ${m.group} mean ${m.mean!.toStringAsFixed(2)} against ${_fck(m.groupMin)} required',
+        ),
+      ],
+    );
+  }
+}
+
+/// The CTM's calibration in a line, and the breaks it does not cover.
+class _CtmLine extends StatelessWidget {
+  const _CtmLine({required this.ctm, required this.unverified});
+
+  final LabCtm? ctm;
+  final int unverified;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ctm;
+    final tone = c == null || c.level == 'none' || c.level == 'expired'
+        ? PanelTone.low
+        : c.level == 'due'
+            ? PanelTone.watch
+            : PanelTone.good;
+    final text = c == null ? 'CTM not in the lab register' : 'CTM: ${c.statusText}';
+    return Wrap(
+      spacing: Space.sm,
+      runSpacing: Space.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        PanelChip(label: text, tone: tone),
+        if (unverified > 0)
+          PanelText(unverified == 1 ? '1 break not on a calibrated CTM' : '$unverified breaks not on a calibrated CTM', faint: true),
+      ],
     );
   }
 }
@@ -670,6 +753,7 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             done: cube.break7dDate,
             loads: cube.loads7d,
             lines: cube.lines7d,
+            calibration: calibrationProblem(cube.ctm7d),
             mean: cube.avg7dMpa,
             signatures: _Signatures(cube: cube, age: '7d', canSign: canManage),
             footer: cube.predicted28dMpa == null
@@ -685,6 +769,7 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             done: cube.break28dDate,
             loads: cube.loads28d,
             lines: cube.lines28d,
+            calibration: calibrationProblem(cube.ctm28d),
             mean: cube.avg28dMpa,
             signatures: _Signatures(cube: cube, age: '28d', canSign: canManage),
             footer: cube.acceptance != null
@@ -868,6 +953,7 @@ class _BreakResult extends StatelessWidget {
     required this.mean,
     this.lines = const [],
     this.signatures,
+    this.calibration,
     this.footer,
     this.footerDanger = false,
   });
@@ -882,6 +968,9 @@ class _BreakResult extends StatelessWidget {
 
   /// The KIPL and UEED signature columns for this day's line.
   final Widget? signatures;
+
+  /// Why the CTM's reading that day is not verified; null when it is.
+  final String? calibration;
   final double? mean;
   final String? footer;
   final bool footerDanger;
@@ -945,6 +1034,11 @@ class _BreakResult extends StatelessWidget {
             if (mean != null) ...[
               const SizedBox(height: Space.xs),
               Text('Mean ${_mpa(mean!)}', style: theme.textTheme.labelLarge),
+            ],
+            if (calibration != null) ...[
+              const SizedBox(height: Space.xs),
+              Text('$calibration on the day it was crushed.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: status.warning, fontWeight: FontWeight.w600)),
             ],
             if (signatures != null) ...[
               const SizedBox(height: Space.sm),

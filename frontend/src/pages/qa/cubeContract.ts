@@ -73,6 +73,55 @@ export interface CubeRow {
   signedUeed28d?: boolean
   /** The register's lines, worked out by the server; absent from an older one. */
   register?: { cubes7d: RegisterCube[]; cubes28d: RegisterCube[] }
+  /** Whether the site CTM was in calibration on each break day; null before the break. */
+  ctm?: { break7d: CalibrationCheck | null; break28d: CalibrationCheck | null }
+}
+
+/** The grades this project pours: the cast forms offer these. */
+export const PROJECT_GRADES = ['M25', 'M30'] as const
+
+export type CalibrationStatus = 'valid' | 'expired' | 'before_first' | 'none'
+
+export interface Calibration {
+  id: string
+  calibratedOn: string
+  validUntil: string
+  agency?: string | null
+  certificateNo?: string | null
+  certificateUrl?: string | null
+  remarks?: string | null
+  recordedByName?: string | null
+}
+
+export interface CalibrationCheck {
+  status: CalibrationStatus
+  calibration: Calibration | null
+}
+
+/** The site lab's compression testing machine, as GET /qa/equipment sends it. */
+export interface LabMachine {
+  id: string
+  kind: string
+  name: string
+  make?: string | null
+  model?: string | null
+  serialNo?: string | null
+  capacityKn?: number | string | null
+  location?: string | null
+  active: boolean
+  calibrations: Calibration[]
+  now: CalibrationCheck & { daysLeft: number | null; level: 'ok' | 'due' | 'expired' | 'none' }
+}
+
+/** A break on a machine out of calibration, in words; null when it was in calibration or not crushed. */
+export function calibrationProblem(check: CalibrationCheck | null | undefined): string | null {
+  if (!check) return null
+  switch (check.status) {
+    case 'valid': return null
+    case 'expired': return `CTM calibration had run out (${check.calibration?.validUntil})`
+    case 'before_first': return `Before the CTM's first calibration (${check.calibration?.calibratedOn})`
+    case 'none': return 'No CTM calibration recorded'
+  }
 }
 
 /** One line of the register: a cube as weighed and crushed. */

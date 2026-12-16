@@ -126,3 +126,49 @@ export function cubeDoc(r: CubeTestRow): CubeDoc {
     projectId: r.project_id || null,
   }
 }
+
+/** The site lab's CTM with its calibrations, for "when was the CTM calibrated?". */
+export interface EquipmentRow {
+  id: string
+  project_id: string | null
+  name: string
+  make: string | null
+  model: string | null
+  serial_no: string | null
+  capacity_kn: string | number | null
+  location: string | null
+  active: boolean | null
+}
+export interface CalibrationRow {
+  calibrated_on: string | Date
+  valid_until: string | Date
+  agency: string | null
+  certificate_no: string | null
+  remarks: string | null
+}
+
+export function equipmentDoc(e: EquipmentRow, calibrations: CalibrationRow[], today = new Date().toISOString().slice(0, 10)) {
+  const cals = calibrations
+    .map(c => ({ on: isoDate(c.calibrated_on) as string, until: isoDate(c.valid_until) as string, agency: c.agency, cert: c.certificate_no, remarks: c.remarks }))
+    .sort((a, b) => b.on.localeCompare(a.on))
+  const current = cals.find(c => c.on <= today && today <= c.until)
+  const what = [e.make, e.model].filter(Boolean).join(' ')
+  const lines = [
+    `Compression testing machine (CTM) in the site lab: ${e.name}${what ? `, ${what}` : ''}${e.serial_no ? `, serial ${e.serial_no}` : ''}${e.capacity_kn != null && e.capacity_kn !== '' ? `, capacity ${fixed(e.capacity_kn, 0)} kN` : ''}${e.location ? `, at ${e.location}` : ''}.${e.active === false ? ' No longer in use.' : ''}`,
+    current
+      ? `In calibration as of ${longDate(today)}: calibrated ${longDate(current.on)}, valid until ${longDate(current.until)}.`
+      : cals.length
+        ? `Not in calibration as of ${longDate(today)}: the last calibration (${longDate(cals[0].on)}) was valid until ${longDate(cals[0].until)}.`
+        : 'No calibration has been recorded for it; cube strengths crushed on it are unverified until one is.',
+    '',
+    ...(cals.length ? ['Calibration history:'] : []),
+    ...cals.map(c => `  ${longDate(c.on)} to ${longDate(c.until)}${c.agency ? `, by ${c.agency}` : ''}${c.cert ? `, certificate ${c.cert}` : ''}${c.remarks ? `. ${c.remarks}` : ''}`),
+  ]
+  return {
+    sourceId: `qa_eq_${e.id}`,
+    sourceType: 'qa_equipment' as const,
+    sourceName: `CTM calibration: ${e.name}`,
+    text: lines.join('\n').trim(),
+    projectId: e.project_id || null,
+  }
+}
