@@ -57,6 +57,14 @@ class _SeededQa extends QaNotifier {
     breaks.add((cubeId, age, payload));
     return null;
   }
+
+  final List<(String, Map<String, dynamic>)> registerEntries = [];
+
+  @override
+  Future<String?> updateCubeRegister(String cubeId, Map<String, dynamic> payload) async {
+    registerEntries.add((cubeId, payload));
+    return null;
+  }
 }
 
 /// No network: every request fails before it is delivered.
@@ -309,9 +317,14 @@ void main() {
   /// The cube register's own list, to scroll it rather than drag a row.
   Finder cubeList() => find.descendant(of: find.byType(CubeRegister), matching: find.byType(Scrollable)).first;
 
-  /// Scrolls the open sheet until [f] is built and on screen.
-  Future<void> reveal(WidgetTester t, Finder f) => t.scrollUntilVisible(f, 200,
-      scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+  /// Scrolls the open sheet until [f] is built and wholly on screen. Partly
+  /// is not enough: a button whose centre is below the screen's edge takes no tap.
+  Future<void> reveal(WidgetTester t, Finder f) async {
+    await t.scrollUntilVisible(f, 200,
+        scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+  }
 
   Future<void> snap(WidgetTester t, String name) =>
       expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name.png'));
@@ -357,8 +370,17 @@ void main() {
       expect(find.text('That reads like MPa; enter the load in kN'), findsNothing);
       expect(find.text('= 26.0 MPa'), findsOneWidget);
       expect(find.text('= 20.0 MPa'), findsOneWidget);
+      // Each cube weighed beside its load, as the register has it: grams or kg.
+      await t.enterText(find.byKey(const ValueKey('weight0')), '8240');
+      await t.enterText(find.byKey(const ValueKey('weight1')), '8.19');
+      await t.pumpAndSettle();
+      expect(find.text('= 2.441 g/cm³'), findsOneWidget);
+      expect(find.text('= 2.427 g/cm³'), findsOneWidget);
       await reveal(t, find.textContaining('more than 15% off the mean of the three'));
       await snap(t, 'qa_cube_break');
+      await reveal(t, find.byKey(const ValueKey('signKipl')));
+      await t.tap(find.byKey(const ValueKey('signKipl')));
+      await t.pumpAndSettle();
 
       await reveal(t, find.byKey(const ValueKey('saveBreak')));
       await t.tap(find.byKey(const ValueKey('saveBreak')));
@@ -368,6 +390,10 @@ void main() {
       expect(id, 'C-021');
       expect(age, '7d');
       expect(payload['loads7dKn'], [585, 600, 450]);
+      // Cube 3 was not weighed: its place is kept, so no weight slides onto another cube.
+      expect(payload['weights7dG'], [8240, 8190, null]);
+      expect(payload['signedKipl'], isTrue);
+      expect(payload['signedUeed'], isFalse);
       expect(payload['breakDate'], '2026-12-09');
       expect(payload.containsKey('loads28dKn'), isFalse);
     });
@@ -493,6 +519,46 @@ void main() {
     expect((queue.queued.single['pendingPhotos'] as List), hasLength(1));
     expect(qa.state.photoUrls, isEmpty);
     expect(qa.state.pendingPhotos, isEmpty);
+  });
+
+  // S.No 24 of the site's handwritten register, as the server sends it.
+  final book = QaState(
+    cubes: [
+      CubeTest.fromJson({
+        'id': 's24', 'registerNo': 24, 'sampleCode': 'REG-024', 'grade': 'M30', 'fckRequiredMpa': '30.00',
+        'pourLocation': 'Blower Room P-01, P-02', 'structureElement': 'Pile', 'castDate': '2026-09-15',
+        'test7dDate': '2026-09-22', 'break7dDate': '2026-09-22', 'test28dDate': '2026-10-13', 'break28dDate': '2026-10-13',
+        'load7d1Kn': '510.00', 'load7d2Kn': '530.00', 'load7d3Kn': '500.00',
+        'weight7d1G': '8240.0', 'weight7d2G': '8192.0', 'weight7d3G': '8224.0',
+        'load28d1Kn': '790.00', 'load28d2Kn': '810.00', 'load28d3Kn': '760.00',
+        'weight28d1G': '8321.0', 'weight28d2G': '8290.0', 'weight28d3G': '8271.0',
+        'avgStrength7dMpa': '22.82', 'avgStrength28dMpa': '34.96', 'predicted28dMpa': '30.69',
+        'stage': 'PASSED', 'atRisk': false,
+        'signedKipl7d': true, 'signedUeed7d': false, 'signedKipl28d': true, 'signedUeed28d': false,
+      }),
+    ],
+  );
+
+  testWidgets('cubes — a register line: weights, densities, and UEED yet to sign', (t) async {
+    await withClock(Clock.fixed(today), () async {
+      await open(t, tab: 'Cubes', state: book);
+      await t.tap(find.text('S.No 24 · REG-024 · M30'));
+      await t.pumpAndSettle();
+      expect(find.text('Cube 1: 8240 g, 2.441 g/cm³'), findsOneWidget);
+      expect(find.text('Cube 3: 8271 g, 2.451 g/cm³'), findsOneWidget);
+      expect(find.text('KIPL signed'), findsNWidgets(2));
+      expect(find.text('UEED not signed'), findsNWidgets(2));
+      await reveal(t, find.byKey(const ValueKey('sign-28d-UEED')));
+      await snap(t, 'qa_cube_register_line');
+
+      // UEED's countersignature goes in as a register entry, not a re-break.
+      await t.tap(find.byKey(const ValueKey('sign-28d-UEED')));
+      await t.pumpAndSettle();
+      final (id, entry) = notifier.registerEntries.single;
+      expect(id, 's24');
+      expect(entry, {'signedUeed28d': true});
+      expect(notifier.breaks, isEmpty);
+    });
   });
 
   testWidgets('cubes — IS 456 judges groups of four, not each set against fck', (t) async {

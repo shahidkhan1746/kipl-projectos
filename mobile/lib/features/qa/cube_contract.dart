@@ -9,6 +9,13 @@ import '../../core/utils/json_parsers.dart';
 /// Crushing area of the standard 150 x 150 mm cube, in mm².
 const cubeAreaMm2 = 22500;
 
+/// Its volume, cm³: the register's density is weight / 3375 (8240 g → 2.441).
+const cubeVolumeCm3 = 3375;
+
+/// A 150 mm cube weighs 7.5 to 9 kg; outside these a digit was lost or doubled.
+const cubeWeightMinG = 5000;
+const cubeWeightMaxG = 12000;
+
 /// The grades the server knows the target strength of. Any other grade is
 /// judged against M25's, so the form offers only these.
 const cubeGrades = ['M15', 'M20', 'M25', 'M30', 'M35', 'M40', 'M50'];
@@ -189,6 +196,64 @@ List<double> breakLoads(List<String> typed) => typed
     .where((v) => v > 0)
     .toList();
 
+/// One line of the handwritten register: a cube as weighed and crushed.
+class RegisterCube {
+  const RegisterCube({required this.n, this.weightG, this.densityGcc, this.loadKn, this.strengthNmm2});
+
+  /// 1, 2 or 3.
+  final int n;
+  final double? weightG;
+  final double? densityGcc;
+  final double? loadKn;
+  final double? strengthNmm2;
+
+  static RegisterCube? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final n = jsonInt(raw['n']);
+    if (n == null) return null;
+    return RegisterCube(
+      n: n,
+      weightG: jsonDouble(raw['weightG']),
+      densityGcc: jsonDouble(raw['densityGcc']),
+      loadKn: jsonDouble(raw['loadKn']),
+      strengthNmm2: jsonDouble(raw['strengthNmm2']),
+    );
+  }
+
+  /// From the stored columns, for a server that does not send the lines.
+  factory RegisterCube.of(int n, double? loadKn, double? weightG) => RegisterCube(
+        n: n,
+        weightG: weightG,
+        densityGcc: cubeDensityGcc(weightG),
+        loadKn: loadKn,
+        strengthNmm2: loadKn != null && loadKn > 0 ? strengthMpa(loadKn) : null,
+      );
+}
+
+/// A weight as typed: grams as the register writes it (8240) or kilograms
+/// (8.24). No cube is under 50 g or over 50 kg, so the two cannot be confused.
+/// The server applies the same rule.
+({double? grams, String? error}) parseWeight(String typed) {
+  final t = typed.trim().replaceAll(',', '');
+  if (t.isEmpty) return (grams: null, error: null);
+  final n = double.tryParse(t);
+  if (n == null || n <= 0) return (grams: null, error: 'A weight, in grams');
+  final g = ((n < 50 ? n * 1000 : n) * 10).round() / 10;
+  if (g < cubeWeightMinG || g > cubeWeightMaxG) {
+    return (grams: null, error: '${g.toStringAsFixed(0)} g is not a 150 mm cube');
+  }
+  return (grams: g, error: null);
+}
+
+/// g/cm³ to three places, as the register writes it.
+double? cubeDensityGcc(double? weightG) {
+  if (weightG == null || weightG <= 0) return null;
+  return (weightG / cubeVolumeCm3 * 1000).round() / 1000;
+}
+
+/// "REG-024" for S.No 24: the book identifies a set by its S.No.
+String registerSampleCode(int registerNo) => 'REG-${registerNo.toString().padLeft(3, '0')}';
+
 class CubeTest {
   const CubeTest({
     required this.id,
@@ -215,6 +280,13 @@ class CubeTest {
     this.technicianName,
     this.remarks,
     this.acceptance,
+    this.registerNo,
+    this.lines7d = const [],
+    this.lines28d = const [],
+    this.signedKipl7d = false,
+    this.signedUeed7d = false,
+    this.signedKipl28d = false,
+    this.signedUeed28d = false,
   });
 
   final String id;
@@ -252,6 +324,31 @@ class CubeTest {
   /// IS 456's verdict on the 28-day result; null until crushed at 28 days.
   final SampleAcceptance? acceptance;
 
+  /// The handwritten register's S.No for this set.
+  final int? registerNo;
+
+  /// The register's three lines at each age: weight, density, load, strength.
+  final List<RegisterCube> lines7d;
+  final List<RegisterCube> lines28d;
+
+  /// The register's signature columns, per day of testing.
+  final bool signedKipl7d;
+  final bool signedUeed7d;
+  final bool signedKipl28d;
+  final bool signedUeed28d;
+
+  /// "S.No 24 · REG-024 · M30", or without the S.No when the book has none.
+  String get title => '${registerNo != null ? 'S.No $registerNo · ' : ''}$sampleCode · $grade';
+
+  static List<RegisterCube> _lines(Map<String, dynamic> j, String age) {
+    final sent = j['register'] is Map ? jsonList((j['register'] as Map)['cubes$age']) : const [];
+    final parsed = sent.map(RegisterCube.fromJson).whereType<RegisterCube>().toList();
+    if (parsed.length == 3) return parsed;
+    return [
+      for (var i = 1; i <= 3; i++) RegisterCube.of(i, jsonDouble(j['load$age${i}Kn']), jsonDouble(j['weight$age${i}G'])),
+    ];
+  }
+
   static DateTime? _date(Object? v) => v is String && v.isNotEmpty ? DateTime.tryParse(v) : null;
 
   static List<double> _loads(Map<String, dynamic> j, String age) => [
@@ -285,6 +382,13 @@ class CubeTest {
         technicianName: j['technicianName'] as String?,
         remarks: j['remarks'] as String?,
         acceptance: SampleAcceptance.fromJson(j['acceptance']),
+        registerNo: jsonInt(j['registerNo']),
+        lines7d: _lines(j, '7d'),
+        lines28d: _lines(j, '28d'),
+        signedKipl7d: j['signedKipl7d'] == true,
+        signedUeed7d: j['signedUeed7d'] == true,
+        signedKipl28d: j['signedKipl28d'] == true,
+        signedUeed28d: j['signedUeed28d'] == true,
       );
 
   /// The break someone has to do next, if any: '7d' or '28d'.
@@ -361,12 +465,16 @@ Map<String, dynamic> cubeCreatePayload({
   String? slumpMm,
   int cubeCount = 6,
   String? technicianName,
+  String? registerNo,
 }) {
   String? blankToNull(String? s) => (s == null || s.trim().isEmpty) ? null : s.trim();
   double? num(String? s) => s == null ? null : double.tryParse(s.trim());
+  final sno = int.tryParse(registerNo?.trim() ?? '');
   return {
     'projectId': projectId,
-    'sampleCode': sampleCode.trim(),
+    // The book identifies a set by its S.No; that will do for a sample code.
+    'sampleCode': sampleCode.trim().isEmpty && sno != null ? registerSampleCode(sno) : sampleCode.trim(),
+    if (sno != null) 'registerNo': sno,
     'pourLocation': pourLocation.trim(),
     'structureElement': structureElement.trim(),
     'grade': grade,
@@ -383,17 +491,25 @@ Map<String, dynamic> cubeCreatePayload({
   };
 }
 
-/// The 7-day or 28-day break payload. The loads key follows the age.
+/// The 7-day or 28-day break payload. The loads and weights keys follow the
+/// age; each weight is its own cube's, in the order of the loads, and none are
+/// sent when none were weighed.
 Map<String, dynamic> cubeBreakPayload({
   required String age,
   required List<double> loadsKn,
   required String breakDate,
   String? technicianName,
   String? remarks,
+  List<double?> weightsG = const [],
+  bool? signedKipl,
+  bool? signedUeed,
 }) =>
     {
       'breakDate': breakDate,
       if (age == '7d') 'loads7dKn': loadsKn else 'loads28dKn': loadsKn,
+      if (weightsG.any((w) => w != null)) (age == '7d' ? 'weights7dG' : 'weights28dG'): weightsG,
       if (technicianName != null && technicianName.trim().isNotEmpty) 'technicianName': technicianName.trim(),
       if (remarks != null && remarks.trim().isNotEmpty) 'remarks': remarks.trim(),
+      if (signedKipl != null) 'signedKipl': signedKipl,
+      if (signedUeed != null) 'signedUeed': signedUeed,
     };

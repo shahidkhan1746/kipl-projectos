@@ -14,6 +14,11 @@
 
 /** Crushing area of the standard 150 x 150 mm cube, in mm². */
 export const CUBE_AREA_MM2 = 22500
+/** Its volume, cm³: the register's density is weight / 3375 (8240 g → 2.441). */
+export const CUBE_VOLUME_CM3 = 3375
+/** A 150 mm cube weighs 7.5 to 9 kg; outside these a digit was lost or doubled. */
+export const CUBE_WEIGHT_MIN_G = 5000
+export const CUBE_WEIGHT_MAX_G = 12000
 
 export type CubeStage = 'CAST' | '7D_DUE' | '7D_TESTED' | '28D_DUE' | 'PASSED' | 'FAILED'
 
@@ -50,6 +55,34 @@ export interface CubeRow {
   atRisk: boolean
   /** IS 456 verdict on its 28-day result; null until crushed at 28 days. */
   acceptance?: SampleAcceptance | null
+  technicianName?: string | null
+  remarks?: string | null
+  /** The handwritten register's S.No for this set. */
+  registerNo?: number | null
+  /** Each cube's weight before crushing, grams, in the order of the loads. */
+  weight7d1G?: number | string | null
+  weight7d2G?: number | string | null
+  weight7d3G?: number | string | null
+  weight28d1G?: number | string | null
+  weight28d2G?: number | string | null
+  weight28d3G?: number | string | null
+  /** The register's signature columns, per day of testing. */
+  signedKipl7d?: boolean
+  signedUeed7d?: boolean
+  signedKipl28d?: boolean
+  signedUeed28d?: boolean
+  /** The register's lines, worked out by the server; absent from an older one. */
+  register?: { cubes7d: RegisterCube[]; cubes28d: RegisterCube[] }
+}
+
+/** One line of the register: a cube as weighed and crushed. */
+export interface RegisterCube {
+  /** 1, 2 or 3. */
+  n: number
+  weightG: number | null
+  densityGcc: number | null
+  loadKn: number | null
+  strengthNmm2: number | null
 }
 
 /**
@@ -133,13 +166,20 @@ export interface CubeForm {
   sampleNo: string
   supplierBatch: string
   castBy: string
+  /** The register's S.No; blank for a set the book does not number. */
+  registerNo?: string
 }
 
 export interface BreakForm {
   loadsKn: string[]
+  /** Each cube's weight, grams as the book writes them (or kg), beside its load. */
+  weightsG?: string[]
   breakDate: string
   technician: string
   notes: string
+  /** The register's signature columns for this day's line. */
+  signedKipl?: boolean
+  signedUeed?: boolean
 }
 
 /** The form's curing options, in the words the entity stores. */
@@ -171,9 +211,12 @@ function optionalNum(value: unknown): number | undefined {
  * cube ends up judged against the wrong fck.
  */
 export function cubeCreatePayload(form: CubeForm, projectId: string) {
+  const registerNo = optionalNum(form.registerNo)
   return {
     projectId,
-    sampleCode: form.sampleNo.trim(),
+    // The book identifies a set by its S.No; that will do for a sample code.
+    sampleCode: form.sampleNo.trim() || (registerNo != null ? registerSampleCode(registerNo) : ''),
+    registerNo,
     pourLocation: form.location.trim(),
     structureElement: form.structure.trim(),
     grade: form.grade,
@@ -200,22 +243,160 @@ export function cubeBreakLoads(form: BreakForm): number[] {
   return form.loadsKn.map(num).filter((n): n is number => n !== null && n > 0)
 }
 
+/** "REG-024" for S.No 24. */
+export function registerSampleCode(registerNo: number): string {
+  return `REG-${String(registerNo).padStart(3, '0')}`
+}
+
+/**
+ * A weight as typed: grams as the register writes it (8240) or kilograms
+ * (8.24). No cube is under 50 g or over 50 kg, so the two cannot be confused.
+ * The server applies the same rule; this is so the form can say so first.
+ */
+export function parseWeight(value: unknown): { grams: number | null; error?: string } {
+  if (value === null || value === undefined || String(value).trim() === '') return { grams: null }
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return { grams: null, error: `"${String(value)}" is not a weight` }
+  const g = Math.round((n < 50 ? n * 1000 : n) * 10) / 10
+  if (g < CUBE_WEIGHT_MIN_G || g > CUBE_WEIGHT_MAX_G) {
+    return { grams: null, error: `${g} g is not a 150 mm cube (${CUBE_WEIGHT_MIN_G}–${CUBE_WEIGHT_MAX_G} g)` }
+  }
+  return { grams: g }
+}
+
+/** g/cm³ to three places, as the register writes it. */
+export function densityGcc(weightG: number | null | undefined): number | null {
+  if (weightG == null || !(weightG > 0)) return null
+  return Math.round((weightG / CUBE_VOLUME_CM3) * 1000) / 1000
+}
+
+/**
+ * What is wrong with the weights on a break form, cube by cube: a weight that
+ * is not one, or a weight against a cube with no load. Empty when fine.
+ */
+export function breakFormProblems(form: BreakForm): string[] {
+  const out: string[] = []
+  ;(form.weightsG ?? []).forEach((w, i) => {
+    const { grams, error } = parseWeight(w)
+    if (error) out.push(`Cube ${i + 1}: ${error}`)
+    else if (grams != null && !((num(form.loadsKn[i]) ?? 0) > 0)) out.push(`Cube ${i + 1} has a weight but no crushing load`)
+  })
+  return out
+}
+
 /** Build the 7-day or 28-day break payload. The loads key differs by age. */
-type BreakPayloadCommon = { breakDate: string; technicianName: string | undefined; remarks: string | undefined }
+type BreakPayloadCommon = {
+  breakDate: string; technicianName: string | undefined; remarks: string | undefined
+  signedKipl?: boolean; signedUeed?: boolean
+}
 /** The load key follows the age, so a caller that knows the age gets the right field typed. */
 export function cubeBreakPayload(age: '7d', form: BreakForm): BreakPayloadCommon & { loads7dKn: number[] }
 export function cubeBreakPayload(age: '28d', form: BreakForm): BreakPayloadCommon & { loads28dKn: number[] }
 export function cubeBreakPayload(age: '7d' | '28d', form: BreakForm): BreakPayloadCommon & ({ loads7dKn: number[] } | { loads28dKn: number[] })
 export function cubeBreakPayload(age: '7d' | '28d', form: BreakForm) {
-  const loads = cubeBreakLoads(form)
-  const common = {
+  // Each weight stays with its own cube's load when a blank load is dropped.
+  const crushed = form.loadsKn
+    .map((l, i) => ({ load: num(l), weight: parseWeight(form.weightsG?.[i]).grams }))
+    .filter((c): c is { load: number; weight: number | null } => c.load !== null && c.load > 0)
+  const loads = crushed.map(c => c.load)
+  const weights = crushed.some(c => c.weight != null) ? crushed.map(c => c.weight) : undefined
+  const common: BreakPayloadCommon = {
     breakDate: form.breakDate,
     technicianName: form.technician.trim() || undefined,
     remarks: form.notes.trim() || undefined,
   }
+  if (form.signedKipl !== undefined) common.signedKipl = form.signedKipl
+  if (form.signedUeed !== undefined) common.signedUeed = form.signedUeed
   return age === '7d'
-    ? { ...common, loads7dKn: loads }
-    : { ...common, loads28dKn: loads }
+    ? { ...common, loads7dKn: loads, ...(weights ? { weights7dG: weights } : {}) }
+    : { ...common, loads28dKn: loads, ...(weights ? { weights28dG: weights } : {}) }
+}
+
+/**
+ * The register's three lines for one age. The server sends them worked out;
+ * from an older server they are worked out here from the same columns.
+ */
+export function registerLines(row: CubeRow, age: '7d' | '28d'): RegisterCube[] {
+  const sent = age === '7d' ? row.register?.cubes7d : row.register?.cubes28d
+  if (Array.isArray(sent) && sent.length === 3) return sent
+  const loads = age === '7d' ? [row.load7d1Kn, row.load7d2Kn, row.load7d3Kn] : [row.load28d1Kn, row.load28d2Kn, row.load28d3Kn]
+  const weights = age === '7d' ? [row.weight7d1G, row.weight7d2G, row.weight7d3G] : [row.weight28d1G, row.weight28d2G, row.weight28d3G]
+  return [0, 1, 2].map(i => {
+    const loadKn = num(loads[i])
+    const weightG = num(weights[i])
+    return { n: i + 1, weightG, densityGcc: densityGcc(weightG), loadKn, strengthNmm2: loadKn != null && loadKn > 0 ? strengthMpa(loadKn) : null }
+  })
+}
+
+/** The register in the book's order: by S.No, then the unnumbered sets by cast date. */
+export function registerOrder(rows: CubeRow[]): CubeRow[] {
+  return [...rows].sort((a, b) => {
+    const an = a.registerNo ?? null, bn = b.registerNo ?? null
+    if (an != null && bn != null) return an - bn
+    if (an != null) return -1
+    if (bn != null) return 1
+    return String(a.castDate).localeCompare(String(b.castDate)) || String(a.sampleCode ?? '').localeCompare(String(b.sampleCode ?? ''))
+  })
+}
+
+/** Days from casting to a test, as the register's Age column has it. */
+export function ageDays(castDate: string, testDate: string | null | undefined): number | null {
+  if (!testDate) return null
+  const d = (Date.parse(testDate.slice(0, 10)) - Date.parse(castDate.slice(0, 10))) / 86_400_000
+  return Number.isFinite(d) ? Math.round(d) : null
+}
+
+/** The register entry dialog: S.No, weights and signatures on a set already logged. */
+export interface RegisterEntryForm {
+  registerNo: string
+  weights7dG: string[]
+  weights28dG: string[]
+  signedKipl7d: boolean
+  signedUeed7d: boolean
+  signedKipl28d: boolean
+  signedUeed28d: boolean
+}
+
+export function registerEntryForm(row: CubeRow): RegisterEntryForm {
+  const w = (v: unknown) => { const n = num(v); return n == null ? '' : String(n) }
+  return {
+    registerNo: row.registerNo != null ? String(row.registerNo) : '',
+    weights7dG: [row.weight7d1G, row.weight7d2G, row.weight7d3G].map(w),
+    weights28dG: [row.weight28d1G, row.weight28d2G, row.weight28d3G].map(w),
+    signedKipl7d: !!row.signedKipl7d,
+    signedUeed7d: !!row.signedUeed7d,
+    signedKipl28d: !!row.signedKipl28d,
+    signedUeed28d: !!row.signedUeed28d,
+  }
+}
+
+/**
+ * PATCH /qa/cube-tests/:id. An age not yet crushed sends no weights and no
+ * signatures: the server would refuse both, and there is nothing to send.
+ */
+export function registerEntryPayload(row: CubeRow, form: RegisterEntryForm) {
+  const grams = (list: string[]) => list.map(v => parseWeight(v).grams)
+  const tested7 = !!row.break7dDate, tested28 = !!row.break28dDate
+  return {
+    registerNo: form.registerNo.trim() === '' ? null : Number(form.registerNo),
+    ...(tested7 ? { weights7dG: grams(form.weights7dG), signedKipl7d: form.signedKipl7d, signedUeed7d: form.signedUeed7d } : {}),
+    ...(tested28 ? { weights28dG: grams(form.weights28dG), signedKipl28d: form.signedKipl28d, signedUeed28d: form.signedUeed28d } : {}),
+  }
+}
+
+/** What is wrong with a register entry before it is sent. Empty when fine. */
+export function registerEntryProblems(row: CubeRow, form: RegisterEntryForm): string[] {
+  const out: string[] = []
+  const sno = form.registerNo.trim()
+  if (sno !== '' && !(Number.isInteger(Number(sno)) && Number(sno) > 0)) out.push(`S.No must be a whole number, not "${sno}"`)
+  const check = (label: string, list: string[], age: '7d' | '28d') => list.forEach((v, i) => {
+    const { grams, error } = parseWeight(v)
+    if (error) out.push(`${label} cube ${i + 1}: ${error}`)
+    else if (grams != null && registerLines(row, age)[i].loadKn == null) out.push(`${label} cube ${i + 1} has not been crushed`)
+  })
+  if (row.break7dDate) check('7-day', form.weights7dG, '7d')
+  if (row.break28dDate) check('28-day', form.weights28dG, '28d')
+  return out
 }
 
 /** The three load columns as one list, dropping the ones never entered. */

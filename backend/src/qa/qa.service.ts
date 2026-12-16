@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, Optional } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
+import { crushedCubes, registerCubes, weightGrams } from './cube-register'
 import { OpsEvents } from '../ops-sync/ops-events'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, Not, Repository } from 'typeorm'
@@ -430,6 +431,12 @@ export class QaService {
       stage: cubeStage(row, today),
       atRisk: cubeAtRisk(row),
       acceptance: acceptance.bySample[row.id] ?? null,
+      // The handwritten register's lines: weight, density, load and strength
+      // for each cube crushed at each age.
+      register: {
+        cubes7d: registerCubes([row.load7d1Kn, row.load7d2Kn, row.load7d3Kn], [row.weight7d1G, row.weight7d2G, row.weight7d3G]),
+        cubes28d: registerCubes([row.load28d1Kn, row.load28d2Kn, row.load28d3Kn], [row.weight28d1G, row.weight28d2G, row.weight28d3G]),
+      },
     }))
 
     // The filter runs on the derived stage the list exposes (7D_DUE, 28D_DUE…
@@ -484,8 +491,13 @@ export class QaService {
     mixType?: string
     technicianName?: string
     remarks?: string
+    /** The handwritten register's S.No for this set. */
+    registerNo?: number | string | null
   }) {
     if (!dto.projectId) throw new BadRequestException('Project ID is required')
+    // The book identifies a set by its S.No; with one and no code, REG-024.
+    const sno = Number(dto.registerNo)
+    if (!dto.sampleCode?.trim() && Number.isInteger(sno) && sno > 0) dto = { ...dto, sampleCode: `REG-${String(sno).padStart(3, '0')}` }
     if (!dto.sampleCode) throw new BadRequestException('Sample code is required')
     if (!dto.pourLocation) throw new BadRequestException('Pour location is required')
     if (!dto.grade) throw new BadRequestException('Concrete grade is required')
@@ -502,6 +514,8 @@ export class QaService {
       grade: dto.grade,
     } })
     if (same) return same
+
+    const registerNo = await this.freeRegisterNo(dto.projectId, dto.registerNo)
 
     const config = CONCRETE_GRADE_CONFIGS[dto.grade as ConcreteGrade]
     // An unknown grade used to be stored with M25's 25 MPa, and then judged
@@ -543,13 +557,95 @@ export class QaService {
       overallStatus: 'CAST',
       technicianName: dto.technicianName,
       remarks: dto.remarks,
+      registerNo,
     })
+
+    return this.cubeRepo.save(cube)
+  }
+
+  /**
+   * A register S.No as given, checked: a whole number, not already used by
+   * another set in the project (the book numbers each set once). Null when
+   * none was given.
+   */
+  private async freeRegisterNo(projectId: string, value: unknown, exceptId?: string): Promise<number | null> {
+    if (value === null || value === undefined || value === '') return null
+    const n = Number(value)
+    if (!Number.isInteger(n) || n <= 0) throw new BadRequestException(`Register S.No must be a whole number, not "${String(value)}"`)
+    const taken = await this.cubeRepo.findOne({ where: { projectId, registerNo: n } })
+    if (taken && taken.id !== exceptId) {
+      throw new ConflictException(`Register S.No ${n} is already set ${taken.sampleCode}, cast ${taken.castDate} at ${taken.pourLocation}`)
+    }
+    return n
+  }
+
+  /** The cubes crushed, each with its weight; a bad weight is the caller's error. */
+  private crushed(loads: unknown[] | undefined, weights: unknown[] | undefined) {
+    try {
+      return crushedCubes(loads ?? [], weights ?? [])
+    } catch (e: any) {
+      throw new BadRequestException(e?.message ?? 'Invalid cube weights')
+    }
+  }
+
+  /**
+   * The register's own entries for a set: its S.No, the cube weights and the
+   * KIPL and UEED signatures. None of them changes a strength or a verdict,
+   * so they can be filled in after the cubes are crushed, from the book.
+   */
+  async updateCubeRegister(id: string, dto: {
+    registerNo?: number | string | null
+    weights7dG?: unknown[]
+    weights28dG?: unknown[]
+    signedKipl7d?: boolean
+    signedUeed7d?: boolean
+    signedKipl28d?: boolean
+    signedUeed28d?: boolean
+  }) {
+    const cube = await this.cubeRepo.findOne({ where: { id } })
+    if (!cube) throw new NotFoundException('Cube test record not found')
+
+    if (dto.registerNo !== undefined) cube.registerNo = await this.freeRegisterNo(cube.projectId, dto.registerNo, cube.id)
+
+    // A weight belongs to a cube that was crushed: line i of that day.
+    const setWeights = (age: '7d' | '28d', weights: unknown[] | undefined) => {
+      if (weights === undefined) return
+      const loads = age === '7d' ? [cube.load7d1Kn, cube.load7d2Kn, cube.load7d3Kn] : [cube.load28d1Kn, cube.load28d2Kn, cube.load28d3Kn]
+      const grams: (number | null)[] = []
+      for (let i = 0; i < 3; i++) {
+        let g: number | null
+        try { g = weightGrams(weights[i]) } catch (e: any) { throw new BadRequestException(`${age === '7d' ? '7-day' : '28-day'} cube ${i + 1}: ${e?.message}`) }
+        if (g != null && !(Number(loads[i]) > 0)) {
+          throw new BadRequestException(`The ${age === '7d' ? '7-day' : '28-day'} cube ${i + 1} has not been crushed; record its load first`)
+        }
+        grams.push(g)
+      }
+      if (age === '7d') [cube.weight7d1G, cube.weight7d2G, cube.weight7d3G] = grams
+      else [cube.weight28d1G, cube.weight28d2G, cube.weight28d3G] = grams
+    }
+    setWeights('7d', dto.weights7dG)
+    setWeights('28d', dto.weights28dG)
+
+    // A signature is against a day's results: there is nothing to sign before the break.
+    const sign = (field: 'signedKipl7d' | 'signedUeed7d' | 'signedKipl28d' | 'signedUeed28d', value: boolean | undefined, tested: boolean, day: string) => {
+      if (value === undefined) return
+      if (value && !tested) throw new BadRequestException(`Nothing to sign yet: the ${day} cubes have not been crushed`)
+      cube[field] = Boolean(value)
+    }
+    sign('signedKipl7d', dto.signedKipl7d, !!cube.break7dDate, '7-day')
+    sign('signedUeed7d', dto.signedUeed7d, !!cube.break7dDate, '7-day')
+    sign('signedKipl28d', dto.signedKipl28d, !!cube.break28dDate, '28-day')
+    sign('signedUeed28d', dto.signedUeed28d, !!cube.break28dDate, '28-day')
 
     return this.cubeRepo.save(cube)
   }
 
   async record7DayBreak(id: string, dto: {
     loads7dKn: number[]
+    /** Each cube's weight, grams (or kg), in the same order as the loads. */
+    weights7dG?: unknown[]
+    signedKipl?: boolean
+    signedUeed?: boolean
     curingTempCelsius?: number
     breakDate?: string
     technicianName?: string
@@ -558,7 +654,8 @@ export class QaService {
     const cube = await this.cubeRepo.findOne({ where: { id } })
     if (!cube) throw new NotFoundException('Cube test record not found')
 
-    const loads = (dto.loads7dKn || []).map(Number).filter(l => l > 0)
+    const cubes7d = this.crushed(dto.loads7dKn, dto.weights7dG)
+    const loads = cubes7d.map(c => c.loadKn)
     if (loads.length === 0) {
       throw new BadRequestException('At least one positive crushing load (kN) must be provided')
     }
@@ -590,6 +687,11 @@ export class QaService {
     cube.load7d1Kn = loads[0] ?? undefined
     cube.load7d2Kn = loads[1] ?? undefined
     cube.load7d3Kn = loads[2] ?? undefined
+    cube.weight7d1G = cubes7d[0]?.weightG ?? null
+    cube.weight7d2G = cubes7d[1]?.weightG ?? null
+    cube.weight7d3G = cubes7d[2]?.weightG ?? null
+    if (dto.signedKipl !== undefined) cube.signedKipl7d = Boolean(dto.signedKipl)
+    if (dto.signedUeed !== undefined) cube.signedUeed7d = Boolean(dto.signedUeed)
     cube.avgStrength7dMpa = avgStrength7dMpa
     cube.predicted28dMpa = predicted28dMpa
     cube.status7d = status7d
@@ -604,6 +706,10 @@ export class QaService {
 
   async record28DayBreak(id: string, dto: {
     loads28dKn: number[]
+    /** Each cube's weight, grams (or kg), in the same order as the loads. */
+    weights28dG?: unknown[]
+    signedKipl?: boolean
+    signedUeed?: boolean
     breakDate?: string
     technicianName?: string
     remarks?: string
@@ -611,7 +717,8 @@ export class QaService {
     const cube = await this.cubeRepo.findOne({ where: { id } })
     if (!cube) throw new NotFoundException('Cube test record not found')
 
-    const loads = (dto.loads28dKn || []).map(Number).filter(l => l > 0)
+    const cubes28d = this.crushed(dto.loads28dKn, dto.weights28dG)
+    const loads = cubes28d.map(c => c.loadKn)
     if (loads.length === 0) {
       throw new BadRequestException('At least one positive crushing load (kN) must be provided')
     }
@@ -633,6 +740,11 @@ export class QaService {
     cube.load28d1Kn = loads[0] ?? undefined
     cube.load28d2Kn = loads[1] ?? undefined
     cube.load28d3Kn = loads[2] ?? undefined
+    cube.weight28d1G = cubes28d[0]?.weightG ?? null
+    cube.weight28d2G = cubes28d[1]?.weightG ?? null
+    cube.weight28d3G = cubes28d[2]?.weightG ?? null
+    if (dto.signedKipl !== undefined) cube.signedKipl28d = Boolean(dto.signedKipl)
+    if (dto.signedUeed !== undefined) cube.signedUeed28d = Boolean(dto.signedUeed)
     cube.avgStrength28dMpa = avgStrength28dMpa
     cube.status28d = status28d
     cube.overallStatus = overallStatus
@@ -647,6 +759,7 @@ export class QaService {
     const existing = await this.cubeRepo.findOne({ where: { id } })
     if (!existing) throw new NotFoundException('Cube test record not found')
     await this.cubeRepo.delete(id)
+    this.events?.emit('kb.entity.deleted', { type: 'cube_test', id })
     return { ok: true }
   }
 }

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   cubeCreatePayload, cubeBreakPayload, cubeLoads, strengthMpa, hasOutlier, num,
   acceptanceGrades, acceptanceBadge, sigmaNote,
+  parseWeight, densityGcc, breakFormProblems, registerLines, registerOrder, ageDays,
+  registerSampleCode, registerEntryForm, registerEntryPayload, registerEntryProblems,
   type CubeForm, type BreakForm, type CubeRow, type GradeAcceptance,
 } from './cubeContract'
 
@@ -195,5 +197,137 @@ describe('IS 456 acceptance on the register', () => {
   it('says where σ came from', () => {
     expect(sigmaNote(grade)).toBe('σ 4.0 assumed (Table 8) until 30 results; 7 so far')
     expect(sigmaNote({ ...grade, sigmaSource: 'established', sigma: 2.034, results: 31 })).toBe('σ 2.03 from 31 results')
+  })
+})
+
+// ── The handwritten register's columns ──────────────────────────────────────
+
+// S.No 24 of the site's book: Blower Room P-01, P-02, M30, cast 15 Sep 2026.
+const sno24 = {
+  id: 's24', grade: 'M30', castDate: '2026-09-15', fckRequiredMpa: '30.00', stage: 'PASSED', atRisk: false,
+  registerNo: 24, sampleCode: 'REG-024', pourLocation: 'Blower Room P-01, P-02',
+  test7dDate: '2026-09-22', break7dDate: '2026-09-22', test28dDate: '2026-10-13', break28dDate: '2026-10-13',
+  load7d1Kn: '510.00', load7d2Kn: '530.00', load7d3Kn: '500.00',
+  weight7d1G: '8240.0', weight7d2G: '8192.0', weight7d3G: '8224.0',
+  load28d1Kn: '790.00', load28d2Kn: '810.00', load28d3Kn: '760.00',
+  weight28d1G: null, weight28d2G: null, weight28d3G: null,
+  signedKipl7d: true, signedUeed7d: false, signedKipl28d: true, signedUeed28d: false,
+} as unknown as CubeRow
+
+describe('register weights and density', () => {
+  it('takes grams as the book writes them, or kg', () => {
+    expect(parseWeight('8240')).toEqual({ grams: 8240 })
+    expect(parseWeight('8.24')).toEqual({ grams: 8240 })
+    expect(parseWeight('')).toEqual({ grams: null })
+  })
+
+  it('refuses a weight no 150 mm cube has', () => {
+    expect(parseWeight('824').error).toMatch(/824 g/)
+    expect(parseWeight('82400').error).toBeDefined()
+    expect(parseWeight('abc').error).toBeDefined()
+  })
+
+  it('works density as weight over 3375 cm³, to three places', () => {
+    expect([8240, 8192, 8224].map(densityGcc)).toEqual([2.441, 2.427, 2.437])
+    expect(densityGcc(null)).toBeNull()
+  })
+})
+
+describe('cubeBreakPayload with weights', () => {
+  const base: BreakForm = { loadsKn: ['510', '530', '500'], weightsG: ['8240', '8.192', '8224'], breakDate: '2026-09-22', technician: '', notes: '' }
+
+  it('sends each cube’s weight in grams beside its load', () => {
+    expect(cubeBreakPayload('7d', base)).toMatchObject({ loads7dKn: [510, 530, 500], weights7dG: [8240, 8192, 8224] })
+  })
+
+  it('keeps a weight with its own cube when a blank load is dropped', () => {
+    const p = cubeBreakPayload('28d', { ...base, loadsKn: ['790', '', '760'], weightsG: ['8321', '', '8271'] })
+    expect(p).toMatchObject({ loads28dKn: [790, 760], weights28dG: [8321, 8271] })
+  })
+
+  it('sends no weights when none were entered, and the signatures when given', () => {
+    const p = cubeBreakPayload('7d', { ...base, weightsG: ['', '', ''], signedKipl: true, signedUeed: false })
+    expect(p).not.toHaveProperty('weights7dG')
+    expect(p).toMatchObject({ signedKipl: true, signedUeed: false })
+  })
+
+  it('names a weight without a load, and a weight that is not one', () => {
+    expect(breakFormProblems({ ...base, loadsKn: ['510', '', '500'] })).toEqual(['Cube 2 has a weight but no crushing load'])
+    expect(breakFormProblems({ ...base, weightsG: ['824', '', ''] })[0]).toMatch(/^Cube 1: 824 g/)
+    expect(breakFormProblems(base)).toEqual([])
+  })
+})
+
+describe('register lines and order', () => {
+  it('works out the book’s lines when an older server does not send them', () => {
+    const l = registerLines(sno24, '7d')
+    expect(l.map(x => x.densityGcc)).toEqual([2.441, 2.427, 2.437])
+    expect(l.map(x => x.strengthNmm2)).toEqual([22.67, 23.56, 22.22])
+    expect(registerLines(sno24, '28d')[1]).toEqual({ n: 2, weightG: null, densityGcc: null, loadKn: 810, strengthNmm2: 36 })
+  })
+
+  it('prefers the lines the server sends', () => {
+    const sent = [1, 2, 3].map(n => ({ n, weightG: 1, densityGcc: 1, loadKn: 1, strengthNmm2: 1 }))
+    expect(registerLines({ ...sno24, register: { cubes7d: sent, cubes28d: sent } }, '7d')).toBe(sent)
+  })
+
+  it('reads as the book does: by S.No, then the unnumbered sets by cast date', () => {
+    const rows = [
+      { ...sno24, id: 'a', registerNo: null, castDate: '2026-12-02' },
+      { ...sno24, id: 'b', registerNo: 25 },
+      { ...sno24, id: 'c', registerNo: null, castDate: '2026-12-01' },
+      { ...sno24, id: 'd', registerNo: 24 },
+    ] as CubeRow[]
+    expect(registerOrder(rows).map(r => r.id)).toEqual(['d', 'b', 'c', 'a'])
+  })
+
+  it('counts the age in days from casting', () => {
+    expect(ageDays('2026-09-15', '2026-09-22')).toBe(7)
+    expect(ageDays('2026-09-15', '2026-10-13T00:00:00Z')).toBe(28)
+    expect(ageDays('2026-09-15', null)).toBeNull()
+  })
+})
+
+describe('register S.No on a new set', () => {
+  it('sends the S.No, and makes the sample code from it when none is typed', () => {
+    const p = cubeCreatePayload({ ...form, sampleNo: ' ', registerNo: '28' }, 'p')
+    expect(p.registerNo).toBe(28)
+    expect(p.sampleCode).toBe('REG-028')
+    expect(cubeCreatePayload({ ...form, registerNo: '' }, 'p').registerNo).toBeUndefined()
+    expect(registerSampleCode(7)).toBe('REG-007')
+  })
+})
+
+describe('register entry', () => {
+  it('fills the dialog from the set as stored', () => {
+    const f = registerEntryForm(sno24)
+    expect(f.registerNo).toBe('24')
+    expect(f.weights7dG).toEqual(['8240', '8192', '8224'])
+    expect(f.weights28dG).toEqual(['', '', ''])
+    expect(f.signedUeed28d).toBe(false)
+  })
+
+  it('back-fills the 28-day weights and UEED’s signature without touching a strength', () => {
+    const f = { ...registerEntryForm(sno24), weights28dG: ['8321', '8290', '8.271'], signedUeed28d: true }
+    expect(registerEntryProblems(sno24, f)).toEqual([])
+    expect(registerEntryPayload(sno24, f)).toEqual({
+      registerNo: 24,
+      weights7dG: [8240, 8192, 8224], signedKipl7d: true, signedUeed7d: false,
+      weights28dG: [8321, 8290, 8271], signedKipl28d: true, signedUeed28d: true,
+    })
+  })
+
+  it('sends nothing for an age not yet crushed, and clears an S.No left blank', () => {
+    const fresh = { ...sno24, break28dDate: null, load28d1Kn: null, load28d2Kn: null, load28d3Kn: null } as CubeRow
+    const p = registerEntryPayload(fresh, { ...registerEntryForm(fresh), registerNo: '' })
+    expect(p.registerNo).toBeNull()
+    expect(p).not.toHaveProperty('weights28dG')
+    expect(p).not.toHaveProperty('signedUeed28d')
+  })
+
+  it('refuses a bad S.No and a weight against a cube never crushed', () => {
+    const oneShort = { ...sno24, load28d3Kn: null } as CubeRow
+    const f = { ...registerEntryForm(oneShort), registerNo: '2.5', weights28dG: ['8321', '8290', '8271'] }
+    expect(registerEntryProblems(oneShort, f)).toEqual(['S.No must be a whole number, not "2.5"', '28-day cube 3 has not been crushed'])
   })
 })

@@ -515,6 +515,20 @@ class QaNotifier extends StateNotifier<QaState> {
     return why;
   }
 
+  /// The register's own entries for a set: S.No, cube weights, and the KIPL
+  /// and UEED signatures. None of them changes a strength or a verdict.
+  /// Null on success, else why not.
+  Future<String?> updateCubeRegister(String cubeId, Map<String, dynamic> payload) async {
+    final why = await _write('PATCH', '${ApiEndpoints.qaCubeTests}/$cubeId', payload,
+        fallback: 'The register entry could not be saved.',
+        offlineMessage: 'Saved offline. The register entry will sync once connected.');
+    if (why == null) {
+      state = state.copyWith(message: state.message ?? 'Register entry saved.');
+      await fetchCubeTests();
+    }
+    return why;
+  }
+
   /// Verifies an NCR: the step a major or critical one needs before its
   /// close. Online only: whoever verifies has to see the result. Null on
   /// success, else why not.

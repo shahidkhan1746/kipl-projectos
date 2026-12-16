@@ -10,6 +10,7 @@ import { StorageService } from '../storage/storage.service'
 import { RagSanitizer } from './utils/rag-sanitizer.util'
 import { loadVscDocs, VSC_KNOWLEDGE_TYPES } from '../vsc/vsc-knowledge-loader'
 import { updateDoc } from '../project-updates/update-knowledge'
+import { cubeDoc } from '../qa/cube-knowledge'
 
 // Parsers load on first use, not at boot: between them they cost ~5 s of CPU
 // on every free-tier wake, and only document indexing ever needs them.
@@ -825,6 +826,36 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       this.logger.error('Failed to index project updates:', err)
     }
 
+    // 25. Concrete cube register: one document per cube set, cube by cube as
+    // the handwritten book has it (weight, density, load, strength, signatures).
+    try {
+      const params: any[] = []
+      let where = ''
+      if (projectId) { where = ` WHERE project_id = $1`; params.push(projectId) }
+      const keep: string[] = []
+      let indexed = 0, failed = 0
+      for (let offset = 0; ; offset += 500) {
+        const rows = await this.dataSource.query(`SELECT * FROM qa_cube_tests${where} ORDER BY cast_date, id LIMIT 500 OFFSET ${offset}`, params)
+        for (const c of rows) {
+          const d = cubeDoc(c)
+          keep.push(d.sourceId)
+          try {
+            await this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+            indexed++
+            totalSources++
+          } catch (err: any) {
+            failed++
+            this.logger.warn(`Cube set ${c.id} not indexed: ${err?.message}`)
+          }
+        }
+        if (rows.length < 500) break
+      }
+      const pruned = await this.vectorCorpusService.deleteSourcesNotIn('cube_test', keep, projectId)
+      if (indexed > 0 || failed > 0) details.push(`Indexed ${indexed} concrete cube sets (cube register)${failed ? `; ${failed} failed, see the server log` : ''}${pruned ? `; removed ${pruned} chunks of deleted sets` : ''}`)
+    } catch (err) {
+      this.logger.error('Failed to index the cube register:', err)
+    }
+
     return { indexedSources: totalSources, details }
   }
 
@@ -854,7 +885,7 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       fleet_log: 'fleet', om_log: 'om_log', om_event: 'om_event', om_pm_task: 'om_pm',
       boq_item: 'boq', task: 'task', ncr: 'ncr',
       vsc_work: 'vsc_work', vsc_daily: 'vsc_daily', vsc_test: 'vsc_test', vsc_event: 'vsc_event',
-      project_update: 'update',
+      project_update: 'update', cube_test: 'cube',
     }
     return prefix[type] ? `${prefix[type]}_${id}` : null
   }
@@ -876,6 +907,11 @@ Next day plan: ${t.next_day_plan || 'N/A'}`
       const u = await one(`SELECT * FROM project_updates WHERE id = $1`); if (!u) return 0
       const d = updateDoc(u)
       return this.indexText(d.text, { projectId: d.projectId ?? undefined, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
+    }
+    if (type === 'cube_test') {
+      const c = await one(`SELECT * FROM qa_cube_tests WHERE id = $1`); if (!c) return 0
+      const d = cubeDoc(c)
+      return this.indexText(d.text, { projectId: d.projectId ?? projectIdHint, sourceId: d.sourceId, sourceType: d.sourceType, sourceName: d.sourceName })
     }
     let text = '', sourceName = '', projectId = projectIdHint
 

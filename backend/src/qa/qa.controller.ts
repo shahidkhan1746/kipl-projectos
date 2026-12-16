@@ -176,6 +176,14 @@ export class QaController {
     return this.svc.record28DayBreak(id, body)
   }
 
+  /** The register's S.No, cube weights and KIPL/UEED signatures, filled in from the book. */
+  @Patch('cube-tests/:id')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  updateCubeRegister(@Param('id') id: string, @Body() body: any) {
+    return this.svc.updateCubeRegister(id, body)
+  }
+
   @Delete('cube-tests/:id')
   @UseGuards(RolesGuard)
   @Roles(...QA_ROLES)

@@ -16,5 +16,7 @@ export const qaApi = {
   createCubeTest:  (d: any) => api.post('/api/v1/qa/cube-tests', d),
   record7DayBreak: (id: string, d: any) => api.post('/api/v1/qa/cube-tests/' + id + '/break-7d', d),
   record28DayBreak:(id: string, d: any) => api.post('/api/v1/qa/cube-tests/' + id + '/break-28d', d),
+  /** The register's S.No, cube weights and KIPL / UEED signatures. */
+  updateCubeRegister: (id: string, d: any) => api.patch('/api/v1/qa/cube-tests/' + id, d),
   deleteCubeTest:  (id: string) => api.delete('/api/v1/qa/cube-tests/' + id),
 }

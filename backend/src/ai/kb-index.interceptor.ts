@@ -14,6 +14,7 @@ function typeForPath(path: string): string | null {
   if (p.startsWith('material-register')) return 'material_register'
   if (p.startsWith('site-orders')) return 'site_order'
   if (p.startsWith('qa/inspections')) return 'qa_inspection'
+  if (p.startsWith('qa/cube-tests')) return 'cube_test'
   if (p.startsWith('liaison/files')) return 'liaison_file'
   if (p.startsWith('liaison/letters')) return 'letter'
   if (p.startsWith('hr/timesheets')) return 'timesheet'

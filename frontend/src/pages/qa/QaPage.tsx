@@ -12,10 +12,11 @@ import { formatDate } from '@/lib/date'
 import { listOf } from '@/lib/listOf'
 import {
   cubeCreatePayload, cubeBreakPayload, cubeBreakLoads, cubeLoads, strengthMpa, hasOutlier, num,
-  acceptanceGrades, acceptanceBadge, sigmaNote, type Tone,
+  acceptanceGrades, acceptanceBadge, sigmaNote, breakFormProblems, type Tone,
   type CubeRow, type CubeStage,
 } from './cubeContract'
 import { toast } from '@/lib/notify'
+import { CubeRegisterBook, RegisterEntryModal, WeightInput, SignBoxes, type SignField } from './CubeRegisterBook'
 
 const C = {
   card:'#fff', border:'#e2e8f0', text1:'#0f172a', text2:'#475569', text3:'#94a3b8',
@@ -98,6 +99,9 @@ export default function QaPage() {
   const [breakModal, setBreakModal] = useState<{ open: boolean; type: '7d' | '28d'; cube: any | null }>({
     open: false, type: '7d', cube: null,
   })
+  /** The book's layout, or the one-line-per-set summary. */
+  const [cubeView, setCubeView] = useState<'register' | 'summary'>('register')
+  const [entryCube, setEntryCube] = useState<CubeRow | null>(null)
   const [activeInsp, setActiveInsp] = useState<any>(null)
   const [selectedCl, setSelectedCl] = useState<any>(null)
   const [responses, setResponses]   = useState<Record<string,string>>({})
@@ -117,13 +121,17 @@ export default function QaPage() {
     sampleNo: '',
     supplierBatch: '',
     castBy: user?.name ?? '',
+    registerNo: '',
   })
 
   const [breakForm, setBreakForm] = useState({
     loadsKn: ['', '', ''],
+    weightsG: ['', '', ''],
     breakDate: new Date().toISOString().split('T')[0],
     technician: user?.name ?? '',
     notes: '',
+    signedKipl: false,
+    signedUeed: false,
   })
 
   const [inspForm, setInspForm] = useState({
@@ -262,6 +270,18 @@ export default function QaPage() {
     },
   })
 
+  // The register's S.No, weights and signatures: PATCH, never a re-break, so a
+  // finished set keeps its results and status.
+  const registerM = useMutation({
+    mutationFn: ({ id, d }: { id: string; d: any }) => qaApi.updateCubeRegister(id, d),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['qa-cubes'] })
+      setEntryCube(null)
+      toast.success('Register entry saved')
+    },
+    onError: (err: any) => toast.error(serverMessage(err) ?? 'Failed to save the register entry'),
+  })
+
   const deleteCubeM = useMutation({
     mutationFn: (id: string) => qaApi.deleteCubeTest(id),
     onSuccess: () => {
@@ -305,12 +325,17 @@ export default function QaPage() {
 
   function openBreakDialog(type: '7d' | '28d', cube: CubeRow) {
     const recorded = cubeLoads(cube, type).map(String)
+    const weights = (type === '7d' ? [cube.weight7d1G, cube.weight7d2G, cube.weight7d3G] : [cube.weight28d1G, cube.weight28d2G, cube.weight28d3G])
+      .map(w => { const n = num(w); return n == null ? '' : String(n) })
     setBreakForm({
       loadsKn: recorded.length ? recorded : ['', '', ''],
+      weightsG: weights,
       breakDate: (type === '7d' ? cube.break7dDate : cube.break28dDate)
         ?? new Date().toISOString().split('T')[0],
       technician: user?.name ?? '',
       notes: '',
+      signedKipl: !!(type === '7d' ? cube.signedKipl7d : cube.signedKipl28d),
+      signedUeed: !!(type === '7d' ? cube.signedUeed7d : cube.signedUeed28d),
     })
     setBreakModal({ open: true, type, cube })
   }
@@ -559,9 +584,19 @@ export default function QaPage() {
                 150mm Cube Compressive Strength Tests · IS 456 / ACI 209R 28-Day Strength Projections
               </p>
             </div>
-            <Button variant="primary" size="sm" icon={<Plus size={14}/>} onClick={() => setShowCubeModal(true)}>
-              + Cast New Cube Set
-            </Button>
+            <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+              <div role="tablist" aria-label="Register layout" style={{ display:'inline-flex', border:'1.5px solid '+C.border, borderRadius:8, overflow:'hidden' }}>
+                {([['register','Register (book)'],['summary','Summary']] as const).map(([v, label]) => (
+                  <button key={v} type="button" role="tab" aria-selected={cubeView === v} onClick={() => setCubeView(v)}
+                    style={{ padding:'5px 12px', fontSize:12, fontWeight:700, border:'none', cursor:'pointer', background: cubeView === v ? C.navy : '#fff', color: cubeView === v ? '#fff' : C.text2 }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <Button variant="primary" size="sm" icon={<Plus size={14}/>} onClick={() => setShowCubeModal(true)}>
+                + Cast New Cube Set
+              </Button>
+            </div>
           </div>
 
           {gradeAcceptance.length > 0 && (
@@ -617,6 +652,20 @@ export default function QaPage() {
                 <p style={{ fontSize:12, color:'#94a3b8', margin:0 }}>Record 150mm cube casting details and track 7d/28d breaks</p>
                 <Button variant="primary" size="sm" icon={<Plus size={13}/>} onClick={() => setShowCubeModal(true)}>Log First Cube Set</Button>
               </div>
+            ) : cubeView === 'register' ? (
+              <CubeRegisterBook
+                rows={cubeList}
+                badgeFor={c => {
+                  const indivMin = gradeAcceptance.find(g => g.grade === c.grade)?.individualMin
+                  const is456 = c.acceptance ? acceptanceBadge(c.acceptance, indivMin) : null
+                  return is456 ? { ...TONE[is456.tone], label: is456.label } : (STAGE_BADGE[c.stage] ?? STAGE_BADGE.CAST)
+                }}
+                onRecord={(age, c) => openBreakDialog(age, c)}
+                onEdit={c => setEntryCube(c)}
+                onDelete={c => { if (confirm(`Delete ${c.registerNo != null ? 'S.No ' + c.registerNo : c.sampleCode || 'this set'} from the register?`)) deleteCubeM.mutate(c.id) }}
+                onSign={(c, field: SignField, value) => registerM.mutate({ id: c.id, d: { [field]: value } })}
+                signingId={registerM.isPending ? (registerM.variables?.id ?? null) : null}
+              />
             ) : (
               <div className="table-responsive" style={{ overflowX: 'auto' }}>
                 <table style={{ width:'100%', borderCollapse:'collapse', minWidth:980, fontSize:12 }}>
@@ -645,6 +694,7 @@ export default function QaPage() {
                         <tr key={c.id} style={{ borderBottom: idx < cubeList.length-1 ? '1px solid #f1f5f9' : 'none' }}>
                           <td style={{ padding:'12px 16px', whiteSpace:'nowrap' }}>
                             <div style={{ fontWeight:700, color:C.text1, fontFamily:'monospace', fontSize:13 }}>
+                              {c.registerNo != null && <span style={{ color:C.blue }}>S.No {c.registerNo} · </span>}
                               {c.sampleCode || 'CUBE-'+c.id.slice(0,6)}
                             </div>
                             <div style={{ fontSize:11, color:C.text3, marginTop:2 }}>
@@ -878,7 +928,7 @@ export default function QaPage() {
               // The server refuses each of these too; checking here saves a
               // round trip and points at the field rather than at the form.
               if (!cubeForm.structure.trim()) { toast.error('Please specify Structure/Member name'); return }
-              if (!cubeForm.sampleNo.trim())  { toast.error('Please enter a Sample / Cube ID'); return }
+              if (!cubeForm.sampleNo.trim() && !cubeForm.registerNo.trim()) { toast.error('Enter the register S.No or a Sample / Cube ID'); return }
               if (!cubeForm.location.trim())  { toast.error('Please enter the Location / Chainage of the pour'); return }
               createCubeM.mutate(cubeCreatePayload(cubeForm, activeProjectId!))
             }}>
@@ -891,7 +941,8 @@ export default function QaPage() {
           </div>
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:12 }}>
             <Input label="Date Cast *" type="date" value={cubeForm.castDate} onChange={e => setCubeForm(f => ({ ...f, castDate: e.target.value }))} />
-            <Input label="Sample / Cube ID" placeholder="e.g. CUB-2026-042" value={cubeForm.sampleNo} onChange={e => setCubeForm(f => ({ ...f, sampleNo: e.target.value }))} />
+            <Input label="Register S.No" type="number" placeholder="as in the book, e.g. 28" value={cubeForm.registerNo} onChange={e => setCubeForm(f => ({ ...f, registerNo: e.target.value }))} />
+            <Input label="Sample / Cube ID" placeholder="blank: REG-028 from the S.No" value={cubeForm.sampleNo} onChange={e => setCubeForm(f => ({ ...f, sampleNo: e.target.value }))} />
             <div>
               <label style={{ fontSize:12, fontWeight:600, color:'#374151', display:'block', marginBottom:5 }}>Concrete Grade *</label>
               <select value={cubeForm.grade} onChange={e => setCubeForm(f => ({ ...f, grade: e.target.value }))}
@@ -939,6 +990,8 @@ export default function QaPage() {
                 toast.error('Please enter all 3 crushing loads in kN')
                 return
               }
+              const problems = breakFormProblems(breakForm)
+              if (problems.length) { toast.error(problems.join('. ')); return }
               const payload = cubeBreakPayload(breakModal.type, breakForm)
               if (breakModal.type === '7d') {
                 record7dM.mutate({ id: breakModal.cube.id, d: payload })
@@ -1009,9 +1062,23 @@ export default function QaPage() {
                           = {strengthMpa(Number(breakForm.loadsKn[idx])).toFixed(2)} MPa
                         </span>
                       )}
+                      <div style={{ marginTop:8 }}>
+                        <WeightInput label={`Cube #${idx + 1} Weight (g)`} value={breakForm.weightsG[idx]}
+                          onChange={v => setBreakForm(f => ({ ...f, weightsG: f.weightsG.map((w, j) => (j === idx ? v : w)) }))} />
+                      </div>
                     </div>
                   ))}
                 </div>
+                <div style={{ fontSize:11, color:C.text3, marginTop:6 }}>
+                  Weigh each cube before it goes in the machine: grams as the register writes them (8240) or kg (8.24). Density = weight ÷ 3375 cm³.
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize:12, fontWeight:600, color:'#374151', display:'block', marginBottom:6 }}>Register signatures for this day's line</label>
+                <SignBoxes kipl={breakForm.signedKipl} ueed={breakForm.signedUeed}
+                  onKipl={v => setBreakForm(f => ({ ...f, signedKipl: v }))}
+                  onUeed={v => setBreakForm(f => ({ ...f, signedUeed: v }))} />
               </div>
 
               {/* Real-time Math Summary Card */}
@@ -1080,6 +1147,14 @@ export default function QaPage() {
           )
         })()}
       </Modal>
+
+      <RegisterEntryModal
+        cube={entryCube}
+        saving={registerM.isPending}
+        onClose={() => setEntryCube(null)}
+        onSave={(id, d) => registerM.mutate({ id, d })}
+        onProblems={problems => toast.error(problems.join('. '))}
+      />
     </div>
   )
 }
