@@ -349,3 +349,26 @@ export function summarise<T extends LedgerInput>(rows: LedgerRow<T>[], machines:
 
   return { stock, totals, machines: used, hiredOwners: [...owners.values()], staff: [...staff.values()], warnings, cover }
 }
+
+/** Keeps only the warnings that belong to one fuel register (diesel or petrol). */
+export function warningsForFuel(
+  warnings: FuelWarning[],
+  machines: Pick<MachineInput, 'id' | 'fuelType'>[],
+  fuel: FuelKind,
+): FuelWarning[] {
+  const fuelOf = new Map(machines.map(m => [m.id, m.fuelType]))
+  const out: FuelWarning[] = []
+  for (const w of warnings) {
+    if (w.kind === 'negative_stock' || w.kind === 'unpriced_receipts') {
+      if (w.fuelType === fuel) out.push(w)
+    } else if (w.kind === 'meter_backwards') {
+      if ((fuelOf.get(w.machineId) ?? 'diesel') === fuel) out.push(w)
+    } else if (w.kind === 'no_meter') {
+      const list = w.machines.filter(m => (fuelOf.get(m.machineId) ?? 'diesel') === fuel)
+      if (list.length) out.push({ kind: 'no_meter', machines: list })
+    } else if (w.kind === 'unlisted_machine') {
+      if (fuel === 'diesel') out.push(w)
+    }
+  }
+  return out
+}

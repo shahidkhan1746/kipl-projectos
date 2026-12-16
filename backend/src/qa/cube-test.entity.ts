@@ -1,7 +1,10 @@
-import { Entity, Column } from 'typeorm'
+import { Entity, Column, Index } from 'typeorm'
 import { BaseEntity } from '../shared/entities/base.entity'
 
 @Entity('qa_cube_tests')
+// The book's S.No, once per project (2026-12-16a-qa-cube-register.sql); sets
+// without one are not constrained.
+@Index('uq_qa_cube_tests_register_no', ['projectId', 'registerNo'], { unique: true, where: '"register_no" IS NOT NULL' })
 export class CubeTest extends BaseEntity {
   @Column({ name: 'project_id', length: 64 })
   projectId: string
@@ -53,6 +56,43 @@ export class CubeTest extends BaseEntity {
 
   @Column({ name: 'mix_type', length: 32, default: 'design' })
   mixType: string
+
+  /** The handwritten register's S.No for this set; one per set within a project. */
+  @Column({ name: 'register_no', type: 'int', nullable: true })
+  registerNo?: number | null
+
+  // ── Register: cube weights (grams, as the book writes them) and signatures ──
+  // Density is weight / 3375 cm³ (a 150 mm cube); see cube-register.ts.
+  @Column({ name: 'weight_7d_1_g', type: 'decimal', precision: 8, scale: 1, nullable: true })
+  weight7d1G?: number | null
+
+  @Column({ name: 'weight_7d_2_g', type: 'decimal', precision: 8, scale: 1, nullable: true })
+  weight7d2G?: number | null
+
+  @Column({ name: 'weight_7d_3_g', type: 'decimal', precision: 8, scale: 1, nullable: true })
+  weight7d3G?: number | null
+
+  @Column({ name: 'weight_28d_1_g', type: 'decimal', precision: 8, scale: 1, nullable: true })
+  weight28d1G?: number | null
+
+  @Column({ name: 'weight_28d_2_g', type: 'decimal', precision: 8, scale: 1, nullable: true })
+  weight28d2G?: number | null
+
+  @Column({ name: 'weight_28d_3_g', type: 'decimal', precision: 8, scale: 1, nullable: true })
+  weight28d3G?: number | null
+
+  /** KIPL's and UEED's signatures against each day's line in the register. */
+  @Column({ name: 'signed_kipl_7d', type: 'boolean', default: false })
+  signedKipl7d: boolean
+
+  @Column({ name: 'signed_ueed_7d', type: 'boolean', default: false })
+  signedUeed7d: boolean
+
+  @Column({ name: 'signed_kipl_28d', type: 'boolean', default: false })
+  signedKipl28d: boolean
+
+  @Column({ name: 'signed_ueed_28d', type: 'boolean', default: false })
+  signedUeed28d: boolean
 
   // ── 7-Day Test Record ──
   @Column({ name: 'test_7d_date', type: 'date', nullable: true })

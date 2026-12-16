@@ -16,6 +16,7 @@ export class FuelReportQueryDto {
   @IsUUID() projectId: string
   /** The month, as YYYY-MM. */
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' }) month: string
+  @IsOptional() @IsIn(FUEL_TYPES) fuel?: (typeof FUEL_TYPES)[number]
 }
 
 export class FuelEntryDto {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FuelMachine, FuelRegister, FuelRow, PumpAccount } from '@/api/fuel.api'
-import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, joinHours, meterKind, meterText, splitHours } from './dieselRegister'
+import { burnRate, coverLevel, coverText, dailySeries, describeWarning, litres, monthRange, perLitre, pumpStatusText, pumpSummaryLine, recoverableForFuel, registerCsv, registerFileName, renderRegisterPdf, rowParty, staffLine, warningsForFuel, joinHours, meterKind, meterText, splitHours } from './dieselRegister'
 
 const machine = (over: Partial<FuelMachine>): FuelMachine => ({
   id: 'pc210', projectId: 'p', name: 'Komatsu PC210 excavator', kind: 'Excavator', ownership: 'owned', ownerName: null, assetId: null,
@@ -208,5 +208,57 @@ describe('meters as they read: the DG in hours and minutes, the excavators in de
     const lines = registerCsv(reg).split('\r\n')
     expect(lines[1]).toContain('"1,094 h 48 min"')
     expect(lines[2]).toContain('"7,644.5 h"')
+  })
+})
+
+describe('petrol register isolation', () => {
+  const mixedMachines: FuelMachine[] = [
+    ...machines,
+    machine({ id: 'cutter', name: 'Honda cutter', kind: 'Cutter', fuelType: 'petrol', meterUnit: 'hours' }),
+    machine({ id: 'bike', name: 'Field bike', kind: 'Bike', ownership: 'staff', ownerName: 'Suhail', fuelType: 'petrol', meterUnit: 'km' }),
+  ]
+  const mixedEntries: FuelRow[] = [
+    row({ entryType: 'receipt', machineId: null, litres: 400, balance: 400, rate: 95 }),
+    row({ id: 'p-rec', entryType: 'receipt', fuelType: 'petrol', machineId: null, supplier: 'Nishat Pump', billNo: 'P9', litres: 20, balance: 20, rate: 105, amount: 2100 }),
+    row({ id: 'p-iss', entryType: 'issue', fuelType: 'petrol', machineId: 'cutter', operator: 'Ali', litres: 5, balance: 15, meterReading: 120 }),
+  ]
+  const mixedReg: FuelRegister = {
+    ...register(mixedEntries),
+    machines: mixedMachines,
+    summary: {
+      stock: { diesel: { opening: 0, closing: 400, now: 400 }, petrol: { opening: 0, closing: 15, now: 15 } },
+      totals: { diesel: { received: 400, receivedAmount: 38000, issued: 0, issuedCost: 0, issuedPricedLitres: 0, adjusted: 0 }, petrol: { received: 20, receivedAmount: 2100, issued: 5, issuedCost: 525, issuedPricedLitres: 5, adjusted: 0 } },
+      machines: [
+        { machineId: 'pc210', name: 'Komatsu PC210 excavator', ownership: 'owned', ownerName: null, operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', litres: 0, cost: null, fills: 0, fillsWithoutMeter: 0, lastMeter: null, lastFillDate: null, meterRate: null, logbookUse: null, logbookRate: null, kmPerLitre: null, logbookKmPerLitre: null },
+        { machineId: 'cutter', name: 'Honda cutter', ownership: 'owned', ownerName: null, operator: null, fuelType: 'petrol', meterUnit: 'hours', litres: 5, cost: 525, fills: 1, fillsWithoutMeter: 0, lastMeter: 120, lastFillDate: '2026-11-22', meterRate: null, logbookUse: null, logbookRate: null, kmPerLitre: null, logbookKmPerLitre: null },
+        { machineId: 'bike', name: 'Field bike', ownership: 'staff', ownerName: 'Suhail', operator: null, fuelType: 'petrol', meterUnit: 'km', litres: 3, cost: 315, fills: 1, fillsWithoutMeter: 1, lastMeter: null, lastFillDate: '2026-11-22', meterRate: null, logbookUse: null, logbookRate: null, kmPerLitre: null, logbookKmPerLitre: null },
+      ],
+      hiredOwners: [],
+      staff: [{ person: 'Suhail', litres: 3, fills: 1, cost: 315, vehicles: ['Field bike'] }],
+      warnings: [
+        { kind: 'unpriced_receipts', fuelType: 'diesel', count: 1, litres: 100 },
+        { kind: 'negative_stock', fuelType: 'petrol', date: '2026-11-22', balance: -2 },
+        { kind: 'meter_backwards', machineId: 'pc210', name: 'Komatsu', date: '2026-11-22', reading: 100, previous: 120 },
+      ],
+      cover: { diesel: { dailyAverage: 180, daysOfCover: 2.2, windowDays: 4 }, petrol: { dailyAverage: 5, daysOfCover: 3, windowDays: 1 } },
+    },
+  }
+
+  it('filters CSV, PDF, cover text, filenames, warnings, and recoverables strictly to petrol', () => {
+    const csvLines = registerCsv(mixedReg, 'petrol').split('\r\n')
+    expect(csvLines).toHaveLength(3)
+    expect(csvLines[1]).toContain(',petrol,Purchased,Nishat Pump')
+
+    const pdf = renderRegisterPdf(mixedReg, { projectName: 'Dal Lake Sewerage Scheme', month: '2026-11', now: new Date(2026, 10, 23), fuel: 'petrol' }).output()
+    expect(pdf).toContain('PETROL REGISTER')
+    expect(pdf).toContain('Honda cutter')
+    expect(pdf).not.toContain('PUMP ACCOUNT')
+    expect(pdf).not.toContain('Komatsu PC210')
+
+    expect(registerFileName('2026-11', 'pdf', 'petrol')).toBe('KIPL-petrol-register-2026-11.pdf')
+    expect(coverText({ dailyAverage: null, daysOfCover: null, windowDays: 14 }, '2026-12-31', 'petrol')).toBe('No petrol issued in the last 14 days, so no rate to go on')
+    expect(burnRate({ meterRate: null, logbookRate: null, logbookUse: null, litres: 0, meterUnit: 'hours', fills: 0 }, 'petrol')).toEqual({ value: '—', basis: 'No petrol this month' })
+    expect(warningsForFuel(mixedReg.summary.warnings, mixedMachines, 'petrol')).toEqual([{ kind: 'negative_stock', fuelType: 'petrol', date: '2026-11-22', balance: -2 }])
+    expect(recoverableForFuel(mixedReg.summary, 'petrol').staff.map(s => s.person)).toEqual(['Suhail'])
   })
 })

@@ -10,6 +10,7 @@ import '../../../shared/widgets/instrument.dart';
 import '../../../shared/widgets/kipl_text_field.dart';
 import '../../../shared/widgets/state_views.dart';
 import '../../../shared/widgets/status_pill.dart';
+import '../../../shared/widgets/zone_dial.dart';
 import '../cube_contract.dart';
 import '../qa_provider.dart';
 
@@ -179,7 +180,7 @@ class CubeRegister extends ConsumerWidget {
                       InlineErrorBanner(message: state.cubesError!, onRetry: notifier.fetchCubeTests),
                       const SizedBox(height: Space.sm),
                     ],
-                    CubePanel(cubes: state.cubes, acceptance: state.cubeAcceptance, today: today),
+                    CubePanel(cubes: state.cubes, acceptance: state.cubeAcceptance, today: today, ctm: state.labCtm),
                     for (final g in state.cubeAcceptance) ...[
                       const SizedBox(height: Space.sm),
                       GradeAcceptanceCard(grade: g, cubes: state.cubes),
@@ -220,11 +221,14 @@ class CubeRegister extends ConsumerWidget {
 /// The register at a glance: breaks due, sets at risk, and how the concrete
 /// stands under IS 456.
 class CubePanel extends StatelessWidget {
-  const CubePanel({super.key, required this.cubes, required this.acceptance, required this.today});
+  const CubePanel({super.key, required this.cubes, required this.acceptance, required this.today, this.ctm});
 
   final List<CubeTest> cubes;
   final List<GradeAcceptance> acceptance;
   final DateTime today;
+
+  /// The site lab's CTM; null when none is recorded.
+  final LabCtm? ctm;
 
   @override
   Widget build(BuildContext context) {
@@ -283,6 +287,16 @@ class CubePanel extends StatelessWidget {
             ),
           ],
           const SizedBox(height: Space.md),
+          // A strength dial per grade the project pours, as on the website.
+          Row(
+            children: [
+              for (final g in cubeGrades)
+                Expanded(child: Center(child: _StrengthDial(meter: StrengthMeter.of(g, acceptance.where((a) => a.grade == g).firstOrNull)))),
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          _CtmLine(ctm: ctm, unverified: cubes.fold(0, (n, c) => n + (calibrationProblem(c.ctm7d) != null ? 1 : 0) + (calibrationProblem(c.ctm28d) != null ? 1 : 0))),
+          const SizedBox(height: Space.md),
           GlassStatRow(stats: [
             GlassStat('7-day due', '$due7', tone: due7 > 0 ? PanelAccent.amber : PanelInk.ink),
             GlassStat('28-day due', '$due28', tone: due28 > 0 ? PanelAccent.amber : PanelInk.ink),
@@ -291,6 +305,75 @@ class CubePanel extends StatelessWidget {
           ]),
         ],
       ),
+    );
+  }
+}
+
+/// A grade's latest IS 456 group against its two limits.
+class _StrengthDial extends StatelessWidget {
+  const _StrengthDial({required this.meter});
+
+  final StrengthMeter meter;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = meter;
+    final tone = switch (m.level) {
+      'good' => PanelTone.good,
+      'watch' => PanelTone.watch,
+      'low' => PanelTone.low,
+      _ => PanelTone.neutral,
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PanelEyebrow('${m.grade} · ≥ ${_fck(m.groupMin)}'),
+        ZoneDial(
+          width: 156,
+          fraction: m.mean == null ? 0 : m.at(m.mean!),
+          zones: [
+            (0.0, m.at(m.individualMin), const Color(0x52EF4444)),
+            (m.at(m.individualMin), m.at(m.groupMin), const Color(0x52F59E0B)),
+            (m.at(m.groupMin), 1.0, const Color(0x4710B981)),
+          ],
+          tone: tone,
+          labels: [for (final v in [m.min, m.fck, m.max]) (m.at(v), _fck(v))],
+          reading: m.mean == null ? '—' : m.mean!.toStringAsFixed(2),
+          caption: m.mean == null ? 'no 28-day results' : 'group ${m.group}, ${m.filled} of 4',
+          semantics: m.mean == null
+              ? '${m.grade}: no 28-day results yet'
+              : '${m.grade}: group ${m.group} mean ${m.mean!.toStringAsFixed(2)} against ${_fck(m.groupMin)} required',
+        ),
+      ],
+    );
+  }
+}
+
+/// The CTM's calibration in a line, and the breaks it does not cover.
+class _CtmLine extends StatelessWidget {
+  const _CtmLine({required this.ctm, required this.unverified});
+
+  final LabCtm? ctm;
+  final int unverified;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ctm;
+    final tone = c == null || c.level == 'none' || c.level == 'expired'
+        ? PanelTone.low
+        : c.level == 'due'
+            ? PanelTone.watch
+            : PanelTone.good;
+    final text = c == null ? 'CTM not in the lab register' : 'CTM: ${c.statusText}';
+    return Wrap(
+      spacing: Space.sm,
+      runSpacing: Space.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        PanelChip(label: text, tone: tone),
+        if (unverified > 0)
+          PanelText(unverified == 1 ? '1 break not on a calibrated CTM' : '$unverified breaks not on a calibrated CTM', faint: true),
+      ],
     );
   }
 }
@@ -452,7 +535,7 @@ class CubeRow extends StatelessWidget {
             spacing: Space.sm,
             runSpacing: Space.xs,
             children: [
-              Text('${c.sampleCode} · ${c.grade}', style: theme.textTheme.titleSmall),
+              Text(c.title, style: theme.textTheme.titleSmall),
               StatusPill(
                 label: a != null ? acceptanceLabel(a, individualMin: individualMin) : cubeStageLabel(c, today),
                 type: pill,
@@ -527,6 +610,11 @@ class CubeSheet extends ConsumerStatefulWidget {
 class _CubeSheetState extends ConsumerState<CubeSheet> {
   final _formKey = GlobalKey<FormState>();
   final _loads = [TextEditingController(), TextEditingController(), TextEditingController()];
+
+  /// Each cube weighed before it is crushed, as the register has it.
+  final _weights = [TextEditingController(), TextEditingController(), TextEditingController()];
+  bool _signedKipl = false;
+  bool _signedUeed = false;
   final _technician = TextEditingController();
   final _remarks = TextEditingController();
   DateTime _breakDate = _today();
@@ -544,7 +632,7 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
 
   @override
   void dispose() {
-    for (final c in [..._loads, _technician, _remarks]) {
+    for (final c in [..._loads, ..._weights, _technician, _remarks]) {
       c.dispose();
     }
     super.dispose();
@@ -560,6 +648,14 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
     if (n < 50) return 'That reads like MPa; enter the load in kN';
     if (n > 2250) return 'Over 100 MPa; check the reading';
     return null;
+  }
+
+  /// A weight in grams (or kg), or why it is not one.
+  String? _checkWeight(String? v) => parseWeight(v ?? '').error;
+
+  String? _densityOf(String typed) {
+    final g = parseWeight(typed).grams;
+    return g == null ? null : '= ${cubeDensityGcc(g)!.toStringAsFixed(3)} g/cm³';
   }
 
   Future<void> _save(CubeTest cube, String age) async {
@@ -582,6 +678,10 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             breakDate: DateFormatters.toApiDate(_breakDate),
             technicianName: _technician.text,
             remarks: _remarks.text,
+            // All three loads are in, so weight i is cube i's.
+            weightsG: [for (final c in _weights) parseWeight(c.text).grams],
+            signedKipl: _signedKipl,
+            signedUeed: _signedUeed,
           ),
         );
     if (!mounted) return;
@@ -623,7 +723,7 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
         children: [
           Row(
             children: [
-              Expanded(child: Text('${cube.sampleCode} · ${cube.grade}', style: theme.textTheme.titleMedium)),
+              Expanded(child: Text(cube.title, style: theme.textTheme.titleMedium)),
               StatusPill(
                 label: cubeStageLabel(cube, today),
                 type: switch (cube.stage) {
@@ -652,7 +752,10 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             due: cube.test7dDate,
             done: cube.break7dDate,
             loads: cube.loads7d,
+            lines: cube.lines7d,
+            calibration: calibrationProblem(cube.ctm7d),
             mean: cube.avg7dMpa,
+            signatures: _Signatures(cube: cube, age: '7d', canSign: canManage),
             footer: cube.predicted28dMpa == null
                 ? null
                 : 'Projects ${_mpa(cube.predicted28dMpa!)} at 28 days'
@@ -665,7 +768,10 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             due: cube.test28dDate,
             done: cube.break28dDate,
             loads: cube.loads28d,
+            lines: cube.lines28d,
+            calibration: calibrationProblem(cube.ctm28d),
             mean: cube.avg28dMpa,
+            signatures: _Signatures(cube: cube, age: '28d', canSign: canManage),
             footer: cube.acceptance != null
                 ? acceptanceNote(cube.acceptance!, state.cubeAcceptance.where((g) => g.grade == cube.grade).firstOrNull, cube.grade)
                 : cube.avg28dMpa == null
@@ -694,19 +800,61 @@ class _CubeSheetState extends ConsumerState<CubeSheet> {
             ),
             const SizedBox(height: Space.md),
             for (var i = 0; i < 3; i++) ...[
-              KiplTextField(
-                key: ValueKey('load$i'),
-                controller: _loads[i],
-                label: 'Cube ${i + 1} load (kN)',
-                hint: 'e.g. 585',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                helper: _strengthOf(_loads[i].text),
-                validator: _checkLoad,
-                onChanged: (_) => setState(() {}),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: KiplTextField(
+                      key: ValueKey('load$i'),
+                      controller: _loads[i],
+                      label: 'Cube ${i + 1} load (kN)',
+                      hint: 'e.g. 585',
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      helper: _strengthOf(_loads[i].text),
+                      validator: _checkLoad,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Expanded(
+                    child: KiplTextField(
+                      key: ValueKey('weight$i'),
+                      controller: _weights[i],
+                      label: 'Weight (g)',
+                      hint: 'e.g. 8240',
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      helper: _densityOf(_weights[i].text),
+                      validator: _checkWeight,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: Space.sm),
             ],
+            Text('Weigh each cube before it is crushed: grams as the register writes them, or kg.',
+                style: theme.textTheme.bodySmall),
+            const SizedBox(height: Space.sm),
             _LiveVerdict(cube: cube, age: age, typed: [for (final c in _loads) c.text]),
+            const SizedBox(height: Space.sm),
+            CheckboxListTile(
+              key: const ValueKey('signKipl'),
+              value: _signedKipl,
+              onChanged: (v) => setState(() => _signedKipl = v ?? false),
+              title: const Text('Signed by KIPL in the register'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              dense: true,
+            ),
+            CheckboxListTile(
+              key: const ValueKey('signUeed'),
+              value: _signedUeed,
+              onChanged: (v) => setState(() => _signedUeed = v ?? false),
+              title: const Text('Countersigned by UEED'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              dense: true,
+            ),
             const SizedBox(height: Space.md),
             KiplTextField(controller: _technician, label: 'Tested by', textCapitalization: TextCapitalization.words),
             const SizedBox(height: Space.sm),
@@ -803,6 +951,9 @@ class _BreakResult extends StatelessWidget {
     required this.done,
     required this.loads,
     required this.mean,
+    this.lines = const [],
+    this.signatures,
+    this.calibration,
     this.footer,
     this.footerDanger = false,
   });
@@ -811,6 +962,15 @@ class _BreakResult extends StatelessWidget {
   final DateTime? due;
   final DateTime? done;
   final List<double> loads;
+
+  /// The register's lines: each cube's weight and density beside its load.
+  final List<RegisterCube> lines;
+
+  /// The KIPL and UEED signature columns for this day's line.
+  final Widget? signatures;
+
+  /// Why the CTM's reading that day is not verified; null when it is.
+  final String? calibration;
   final double? mean;
   final String? footer;
   final bool footerDanger;
@@ -856,9 +1016,33 @@ class _BreakResult extends StatelessWidget {
                   ),
               ],
             ),
+            if (lines.any((l) => l.weightG != null)) ...[
+              const SizedBox(height: Space.xs),
+              Wrap(
+                spacing: Space.md,
+                runSpacing: Space.xs,
+                children: [
+                  for (final l in lines)
+                    if (l.weightG != null)
+                      Text(
+                        'Cube ${l.n}: ${l.weightG!.toStringAsFixed(0)} g, ${l.densityGcc?.toStringAsFixed(3)} g/cm³',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                ],
+              ),
+            ],
             if (mean != null) ...[
               const SizedBox(height: Space.xs),
               Text('Mean ${_mpa(mean!)}', style: theme.textTheme.labelLarge),
+            ],
+            if (calibration != null) ...[
+              const SizedBox(height: Space.xs),
+              Text('$calibration on the day it was crushed.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: status.warning, fontWeight: FontWeight.w600)),
+            ],
+            if (signatures != null) ...[
+              const SizedBox(height: Space.sm),
+              signatures!,
             ],
             if (hasOutlier(loads.map(strengthMpa).toList())) ...[
               const SizedBox(height: Space.xs),
@@ -873,6 +1057,42 @@ class _BreakResult extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// The register's signature columns for one day's line: KIPL's and UEED's.
+/// Tapping one records that it has been signed in the book (or not).
+class _Signatures extends ConsumerWidget {
+  const _Signatures({required this.cube, required this.age, required this.canSign});
+
+  final CubeTest cube;
+  final String age;
+  final bool canSign;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final kipl = age == '7d' ? cube.signedKipl7d : cube.signedKipl28d;
+    final ueed = age == '7d' ? cube.signedUeed7d : cube.signedUeed28d;
+    final busy = ref.watch(qaProvider).isSubmitting;
+    Future<void> toggle(String field, bool value) async {
+      await ref.read(qaProvider.notifier).updateCubeRegister(cube.id, {field: value});
+    }
+
+    Widget chip(String who, bool signed, String field) => FilterChip(
+          key: ValueKey('sign-$age-$who'),
+          label: Text(signed ? '$who signed' : '$who not signed'),
+          selected: signed,
+          onSelected: canSign && !busy ? (v) => toggle(field, v) : null,
+        );
+
+    return Wrap(
+      spacing: Space.sm,
+      runSpacing: Space.xs,
+      children: [
+        chip('KIPL', kipl, age == '7d' ? 'signedKipl7d' : 'signedKipl28d'),
+        chip('UEED', ueed, age == '7d' ? 'signedUeed7d' : 'signedUeed28d'),
+      ],
     );
   }
 }
@@ -897,6 +1117,7 @@ class CastCubesSheet extends ConsumerStatefulWidget {
 
 class _CastCubesSheetState extends ConsumerState<CastCubesSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _registerNo = TextEditingController();
   final _sample = TextEditingController();
   final _location = TextEditingController();
   final _element = TextEditingController();
@@ -914,7 +1135,7 @@ class _CastCubesSheetState extends ConsumerState<CastCubesSheet> {
 
   @override
   void dispose() {
-    for (final c in [_sample, _location, _element, _slump, _wc, _brand, _batch, _count]) {
+    for (final c in [_registerNo, _sample, _location, _element, _slump, _wc, _brand, _batch, _count]) {
       c.dispose();
     }
     super.dispose();
@@ -940,6 +1161,7 @@ class _CastCubesSheetState extends ConsumerState<CastCubesSheet> {
           slumpMm: _slump.text,
           cubeCount: int.tryParse(_count.text.trim()) ?? 6,
           technicianName: user?.name,
+          registerNo: _registerNo.text,
         ));
     if (!mounted) return;
     if (why == null) {
@@ -975,12 +1197,29 @@ class _CastCubesSheetState extends ConsumerState<CastCubesSheet> {
           Text('Cubes cast from a pour', style: theme.textTheme.titleMedium),
           const SizedBox(height: Space.lg),
           KiplTextField(
+            key: const ValueKey('registerNo'),
+            controller: _registerNo,
+            label: 'Register S.No (optional)',
+            hint: 'as in the book, e.g. 28',
+            keyboardType: TextInputType.number,
+            validator: (v) {
+              final t = v?.trim() ?? '';
+              if (t.isEmpty) return null;
+              final n = int.tryParse(t);
+              return n == null || n < 1 ? 'A whole number, as in the book' : null;
+            },
+          ),
+          const SizedBox(height: Space.md),
+          KiplTextField(
             key: const ValueKey('sampleCode'),
             controller: _sample,
             label: 'Sample number',
             hint: 'e.g. C-014',
             textCapitalization: TextCapitalization.characters,
-            validator: (v) => (v?.trim().isEmpty ?? true) ? 'The number on the cube moulds' : null,
+            // With an S.No and no number, the set is REG-028.
+            validator: (v) => (v?.trim().isEmpty ?? true) && int.tryParse(_registerNo.text.trim()) == null
+                ? 'The number on the cube moulds, or the register S.No'
+                : null,
           ),
           const SizedBox(height: Space.md),
           KiplTextField(

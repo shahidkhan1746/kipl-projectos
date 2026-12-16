@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { MonthlyReport } from '@/api/fuel.api'
-import { findings, gapText, litres, monthName, perLitre, rupees, dayMonth, change } from './dieselReportInsights'
+import { findings, gapText, litres, monthName, perLitre, resolveDieselSignOff, rupees, dayMonth, change } from './dieselReportInsights'
+
+const totals = (received: number, receivedAmount: number, issued: number, issuedCost: number) =>
+  ({ received, receivedAmount, issued, issuedCost, issuedPricedLitres: issued, adjusted: 0 })
 
 function report(over: Partial<MonthlyReport> = {}): MonthlyReport {
-  const totals = (received: number, receivedAmount: number, issued: number, issuedCost: number) =>
-    ({ received, receivedAmount, issued, issuedCost, issuedPricedLitres: issued, adjusted: 0 })
   return {
     month: '2026-11', from: '2026-11-01', to: '2026-11-30', previousMonth: '2026-10', previousTo: '2026-10-31', inProgress: false, generatedOn: '2026-12-09',
     summary: {
@@ -99,5 +100,37 @@ describe('findings', () => {
       recoverable: { firms: [{ ownerName: 'Bhat Transport', litres: 100, cost: null, machines: ['TIP-1'] }], staff: [], firmsTotal: null, staffTotal: 0 },
     }))
     expect(f.map(x => x.text)).toContain('100 L (value not known until every purchase has a price) went into hired machines from Bhat Transport. Deduct it from their bills.')
+  })
+
+  it('builds petrol findings using petrol totals cleanly', () => {
+    const f = findings(report({
+      fuel: 'petrol',
+      summary: {
+        ...report().summary,
+        totals: { diesel: totals(2600, 247852, 380, 36154), petrol: totals(40, 4200, 15, 1575) },
+      },
+      previous: { month: '2026-10', received: 20, receivedAmount: 2040, issued: 10, issuedCost: 1020, averageRate: 102 },
+      rates: { average: 105, min: 105, max: 105, first: 105, last: 105 },
+    })).map(x => x.text)
+    expect(f).toContain('₹4,200 spent on 40 L, 106% more than October\'s ₹2,040.')
+    expect(f).toContain('15 L issued, worth ₹1,575 at average cost, 50% more than October.')
+  })
+})
+
+describe('sign-off resolution', () => {
+  it('prefers explicit user overrides, then backend signOff, then auth & project context', () => {
+    const r = report({ signOff: { preparedBy: { name: 'Zubair Ahmad Shah', title: 'Site In-Charge' }, projectManager: { name: 'Gowhar Shah', title: 'Project Manager' } } })
+    expect(resolveDieselSignOff(r, { name: 'Other', role: 'engineer' }, null)).toEqual({
+      preparedByName: 'Zubair Ahmad Shah',
+      preparedByTitle: 'Site In-Charge',
+      projectManagerName: 'Gowhar Shah',
+      projectManagerTitle: 'Project Manager',
+    })
+    expect(resolveDieselSignOff(r, null, null, { preparedBy: 'Imran', projectManager: 'Gowhar' })).toEqual({
+      preparedByName: 'Imran',
+      preparedByTitle: 'Site In-Charge',
+      projectManagerName: 'Gowhar',
+      projectManagerTitle: 'Project Manager',
+    })
   })
 })

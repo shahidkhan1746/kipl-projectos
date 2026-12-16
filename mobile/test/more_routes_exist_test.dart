@@ -54,6 +54,7 @@ void main() {
       '/materials',
       '/fleet',
       '/diesel',
+      '/petrol',
       '/qa',
       '/site-updates',
       '/team',

@@ -1,0 +1,19 @@
+/* The monthly quality report: the diesel report's sheet (DieselReport.css),
+   with the cube register laid out as the book is, and the signature block. */
+.qrp-register{font-size:10.5px}
+.qrp-register th{font-size:9px;padding:6px 5px}
+.qrp-register td{padding:4px 5px}
+.qrp-register .qrp-set-end td{border-bottom:1.5px solid #cbd5e1}
+.qrp-register td[rowspan]{border-bottom:1.5px solid #cbd5e1;vertical-align:middle}
+.qrp-sno{font-weight:800;color:#0284c7;font-size:12px}
+.qrp-loc{min-width:110px}
+.qrp-avg{font-weight:800;font-size:11.5px}
+.qrp-sign{white-space:nowrap}
+.qrp-verdict{font-size:10px;color:#475569;max-width:110px}
+.qrp-flag{color:#b45309;font-weight:700}
+.qrp-signs{display:flex;flex-direction:column;gap:14px;break-inside:avoid;margin-top:6px}
+.qrp-sign-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.qrp-sign-box{display:flex;flex-direction:column;gap:3px;font-size:11.5px;font-weight:700;color:#0f172a}
+.qrp-sign-line{height:46px;border-bottom:1.5px solid #0f172a}
+.qrp-sign-box small{font-size:10px;font-weight:500;color:#8a97aa}
+@media (max-width:640px){.qrp-sign-grid{grid-template-columns:1fr}}

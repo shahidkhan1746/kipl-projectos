@@ -16,5 +16,17 @@ export const qaApi = {
   createCubeTest:  (d: any) => api.post('/api/v1/qa/cube-tests', d),
   record7DayBreak: (id: string, d: any) => api.post('/api/v1/qa/cube-tests/' + id + '/break-7d', d),
   record28DayBreak:(id: string, d: any) => api.post('/api/v1/qa/cube-tests/' + id + '/break-28d', d),
+  /** The register's S.No, cube weights and KIPL / UEED signatures. */
+  updateCubeRegister: (id: string, d: any) => api.patch('/api/v1/qa/cube-tests/' + id, d),
   deleteCubeTest:  (id: string) => api.delete('/api/v1/qa/cube-tests/' + id),
+  /** The site lab's CTM and its calibrations. */
+  equipment:       (projectId: string) => api.get('/api/v1/qa/equipment', { params: { projectId } }),
+  createEquipment: (d: any) => api.post('/api/v1/qa/equipment', d),
+  updateEquipment: (id: string, d: any) => api.patch('/api/v1/qa/equipment/' + id, d),
+  addCalibration:  (equipmentId: string, d: any) => api.post('/api/v1/qa/equipment/' + equipmentId + '/calibrations', d),
+  removeCalibration: (id: string) => api.delete('/api/v1/qa/calibrations/' + id),
+  uploadCertificate: (file: File) => {
+    const fd = new FormData(); fd.append('file', file)
+    return api.post('/api/v1/qa/certificates/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+  },
 }

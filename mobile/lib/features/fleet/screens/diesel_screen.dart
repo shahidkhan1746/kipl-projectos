@@ -22,8 +22,12 @@ import '../widgets/pump_payment_sheet.dart';
 /// whether 400 litres in three days was work or leakage. Here the machine is
 /// picked, the operator is separate, the meter is asked for every time, and
 /// the balance is worked out by the server.
+/// The site's fuel register on the phone (diesel or petrol): issue to a
+/// machine at the tank, enter a purchase, and see what is left.
 class DieselScreen extends ConsumerStatefulWidget {
-  const DieselScreen({super.key});
+  const DieselScreen({super.key, this.fuelType = 'diesel'});
+
+  final String fuelType;
 
   @override
   ConsumerState<DieselScreen> createState() => _DieselScreenState();
@@ -62,11 +66,17 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   }
 
   bool get _isIssue => _kind == 'issue';
+  bool get _isPetrol => widget.fuelType == 'petrol';
+  String get _fuel => _isPetrol ? 'petrol' : 'diesel';
+  String get _fuelTitle => _isPetrol ? 'Petrol' : 'Diesel';
+  StateNotifierProvider<DieselNotifier, DieselState> get _provider =>
+      _isPetrol ? petrolProvider : dieselProvider;
 
-  /// A purchase is from the usual pump at its price, unless changed: fill
-  /// both in so the bill works itself out.
+  /// A diesel purchase is from the usual pump at its price, unless changed:
+  /// fill both in so the bill works itself out. Petrol receipts stay explicit.
   void _fillFromPump() {
-    final pump = ref.read(dieselProvider).pump;
+    if (_isPetrol) return;
+    final pump = ref.read(_provider).pump;
     if (pump == null) return;
     if (_supplier.text.trim().isEmpty) _supplier.text = pump.supplierName;
     if (_rate.text.trim().isEmpty && pump.rate != null) {
@@ -77,7 +87,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
 
   void _pickMachine(FuelMachine m) => setState(() {
         // A reading typed for one kind of meter is wrong for another: hours and minutes, decimal hours, km.
-        if ((ref.read(dieselProvider).machine(_machineId)?.meterKind ?? 'hours') != m.meterKind) {
+        if ((ref.read(_provider).machine(_machineId)?.meterKind ?? 'hours') != m.meterKind) {
           _meter.clear();
           _meterMin.clear();
         }
@@ -114,16 +124,16 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   Future<void> _submit() async {
     if (_isIssue && _machineId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pick the machine the diesel went into.')));
+          SnackBar(content: Text('Pick the machine the $_fuel went into.')));
       return;
     }
     if (!_formKey.currentState!.validate()) return;
-    final machine = ref.read(dieselProvider).machine(_machineId);
-    final ok = await ref.read(dieselProvider.notifier).submit({
+    final machine = ref.read(_provider).machine(_machineId);
+    final ok = await ref.read(_provider.notifier).submit({
       'entryType': _kind,
       'date': DateFormatters.toApiDate(_date),
       'litres': _num(_litres),
-      'fuelType': _isIssue ? machine?.fuelType ?? 'diesel' : 'diesel',
+      'fuelType': _isIssue ? machine?.fuelType ?? _fuel : _fuel,
       'remarks': _text(_remarks),
       if (_isIssue) ...{
         'machineId': _machineId,
@@ -152,12 +162,12 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(dieselProvider);
+    final state = ref.watch(_provider);
     final canRecord =
         ref.watch(currentUserProvider)?.canManageFieldOperations == true;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Diesel register'),
+        title: Text('$_fuelTitle register'),
         bottom: TabBar(
           controller: _tabs,
           tabs: const [Tab(text: 'Record'), Tab(text: 'Stock')],
@@ -189,7 +199,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
               icon: Icons.lock_outline,
               tone: status.warning,
               text: 'You can see the register, but only supervisors, '
-                  'engineers and managers record diesel.',
+                  'engineers and managers record $_fuel.',
             ),
             const SizedBox(height: Space.lg),
           ],
@@ -221,7 +231,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
             const SizedBox(height: Space.sm),
             if (active.isEmpty && !state.isLoading)
               Text('No machines are set up yet. A manager adds them on the '
-                  'website, under Fleet & Plant, Diesel register.',
+                  'website, under Fleet & Plant, $_fuelTitle register.',
                   style: theme.textTheme.bodySmall),
             Wrap(
               spacing: Space.sm,
@@ -265,7 +275,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
               key: const ValueKey('operator'),
               controller: _operator,
               label: 'Operator',
-              hint: machine?.operator ?? 'Who took the diesel',
+              hint: machine?.operator ?? 'Who took the $_fuel',
               enabled: canRecord,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.next,
@@ -354,7 +364,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
                 icon: Icons.person_outline,
                 tone: status.neutral,
                 text: '${machine!.name} is ${machine.ownerName ?? 'a staff member'}\'s own vehicle. '
-                    'This is diesel given as an allowance: it comes out of stock, '
+                    'This is $_fuel given as an allowance: it comes out of stock, '
                     'but is listed apart from the machines. No meter reading is needed.',
               ),
             if (machine?.hired == true)
@@ -362,7 +372,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
                 icon: Icons.handshake_outlined,
                 tone: status.warning,
                 text: '${machine!.name} is hired from ${machine.ownerName}. '
-                    'This diesel is listed against their machines, to check '
+                    'This $_fuel is listed against their machines, to check '
                     'against their bill.',
               ),
           ] else ...[
@@ -371,7 +381,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
               key: const ValueKey('rate'),
               controller: _rate,
               label: 'Rate (₹ per litre)',
-              hint: 'e.g. 92.50',
+              hint: _isPetrol ? 'e.g. 104.80' : 'e.g. 92.50',
               enabled: canRecord,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               validator: _optionalNumber,
@@ -391,7 +401,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
               key: const ValueKey('supplier'),
               controller: _supplier,
               label: 'Pump or supplier',
-              helper: state.pump == null
+              helper: _isPetrol || state.pump == null
                   ? null
                   : 'Paid from the pump advance: ${rupeesLabel(state.pump!.balance)} left',
               enabled: canRecord,
@@ -446,11 +456,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   }
 
   Widget _stockTab(DieselState state) {
-    final notifier = ref.read(dieselProvider.notifier);
+    final notifier = ref.read(_provider.notifier);
     final theme = Theme.of(context);
     final status = context.status;
     if (state.isLoading && state.entries.isEmpty && state.machines.isEmpty) {
-      return const LoadingState(message: 'Loading the diesel register…');
+      return LoadingState(message: 'Loading the $_fuel register…');
     }
     if (state.error != null && state.entries.isEmpty && state.machines.isEmpty) {
       return ErrorState(message: state.error!, onRetry: notifier.init);
@@ -483,7 +493,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
                   'vehicle: a staff allowance, not machine work.',
             ),
           ],
-          if (state.pump != null) ...[
+          if (!_isPetrol && state.pump != null) ...[
             const SizedBox(height: Space.xl),
             Text('Pump account', style: theme.textTheme.titleSmall),
             const SizedBox(height: Space.sm),
@@ -498,7 +508,7 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
                   onPressed: () async {
                     final saved = await showPumpPaymentSheet(context, state.pump!);
                     if (saved == true && mounted) {
-                      final msg = ref.read(dieselProvider).message;
+                      final msg = ref.read(_provider).message;
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg ?? 'Payment saved.')));
                     }
                   },
@@ -512,11 +522,11 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           Text('By machine this month', style: theme.textTheme.titleSmall),
           const SizedBox(height: Space.sm),
           for (final m in state.machineUse.where((m) => m.fills > 0 && !m.staff)) ...[
-            MachineUseCard(use: m, totalIssued: state.issuedThisMonth),
+            MachineUseCard(use: m, totalIssued: state.issuedThisMonth, fuelType: _fuel),
             const SizedBox(height: Space.sm),
           ],
           if (state.machineUse.every((m) => m.fills == 0 || m.staff))
-            Text('No diesel issued this month yet.', style: theme.textTheme.bodySmall),
+            Text('No $_fuel issued this month yet.', style: theme.textTheme.bodySmall),
           const SizedBox(height: Space.xl),
           Text('Entries this month', style: theme.textTheme.titleSmall),
           const SizedBox(height: Space.xs),

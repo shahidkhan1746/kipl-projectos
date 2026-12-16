@@ -101,6 +101,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (ctx, _) => const DieselScreen(),
       ),
       GoRoute(
+        path: '/petrol',
+        builder: (ctx, _) => const DieselScreen(fuelType: 'petrol'),
+      ),
+      GoRoute(
         path: '/materials',
         builder: (ctx, _) => const MaterialsScreen(),
       ),

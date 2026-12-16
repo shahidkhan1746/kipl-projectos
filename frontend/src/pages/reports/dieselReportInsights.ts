@@ -60,7 +60,8 @@ export interface Finding { tone: Tone; text: string }
  */
 export function findings(r: MonthlyReport): Finding[] {
   const out: Finding[] = []
-  const t = r.summary.totals.diesel
+  const fuel = r.fuel ?? 'diesel'
+  const t = r.summary.totals[fuel]
   const prev = r.previous
   // Machines' rates (L/hr, km/L) compare with the whole of last month; totals
   // with the same span of it.
@@ -70,7 +71,7 @@ export function findings(r: MonthlyReport): Finding[] {
   if (r.pump && r.pump.closing < 0) {
     out.push({ tone: 'bad', text: `The ${r.pump.supplier} account is overdrawn by ${rupees(-r.pump.closing)}: the pump is giving credit.` })
   } else if (r.pump && r.pump.daysCovered != null && r.pump.daysCovered < 7) {
-    out.push({ tone: 'warn', text: `The advance with ${r.pump.supplier} covers about ${r.pump.daysCovered} days of diesel. Time for a payment.` })
+    out.push({ tone: 'warn', text: `The advance with ${r.pump.supplier} covers about ${r.pump.daysCovered} days of ${fuel}. Time for a payment.` })
   }
 
   const worse = r.machines.filter(m => m.flag === 'worse_than_usual').sort((a, b) => (b.worseBy ?? 0) - (a.worseBy ?? 0))
@@ -156,5 +157,44 @@ export function gapText(w: FuelWarning): string {
       return w.count === 1
         ? `One purchase (${litres(w.litres)}) carries no rate or amount, so issues after it are not fully valued.`
         : `${w.count} purchases (${litres(w.litres)}) carry no rate or amount, so issues after them are not fully valued.`
+  }
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: 'Super Admin',
+  admin: 'Administrator',
+  project_manager: 'Project Manager',
+  engineer: 'Site Engineer',
+  accounts: 'Accounts',
+  qa_engineer: 'QA Engineer',
+  supervisor: 'Supervisor',
+  hr_officer: 'HR Officer',
+  liaison_officer: 'Liaison Officer',
+  accountant: 'Accountant',
+  field_staff: 'Field Staff',
+  viewer: 'Viewer',
+}
+
+export interface DieselSignOff {
+  preparedByName: string | null
+  preparedByTitle: string | null
+  projectManagerName: string | null
+  projectManagerTitle: string
+}
+
+/** Resolves bottom-of-report signatory names: user edits > backend report > auth/project context. */
+export function resolveDieselSignOff(
+  r: Pick<MonthlyReport, 'signOff'>,
+  user?: { name?: string | null; role?: string | null; designation?: string | null } | null,
+  project?: { manager?: { name?: string | null; designation?: string | null } | null } | null,
+  overrides?: { preparedBy?: string; projectManager?: string },
+): DieselSignOff {
+  const cleanText = (v: string | null | undefined) => (v?.trim() ? v.trim() : null)
+  const roleTitle = user?.role ? ROLE_LABELS[user.role] ?? null : null
+  return {
+    preparedByName: cleanText(overrides?.preparedBy) ?? cleanText(r.signOff?.preparedBy?.name) ?? cleanText(user?.name),
+    preparedByTitle: cleanText(r.signOff?.preparedBy?.title) ?? cleanText(user?.designation) ?? roleTitle,
+    projectManagerName: cleanText(overrides?.projectManager) ?? cleanText(r.signOff?.projectManager?.name) ?? cleanText(project?.manager?.name),
+    projectManagerTitle: cleanText(r.signOff?.projectManager?.title) ?? cleanText(project?.manager?.designation) ?? 'Project Manager',
   }
 }

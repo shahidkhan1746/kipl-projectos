@@ -308,4 +308,48 @@ describe('QaService - Cube Tests Laboratory', () => {
       expect(broken.break28dDate).toBe(new Date().toISOString().split('T')[0])
     })
   })
+
+  describe('the handwritten register: S.No, weights, signatures', () => {
+    const set = { projectId: 'proj-1', pourLocation: 'Blower Room P-01, P-02', grade: 'M30', castDate: '2026-09-15' }
+
+    it('names a set REG-024 from its S.No when no sample code is given', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: '', registerNo: 24 })
+      expect(c.sampleCode).toBe('REG-024')
+      expect(c.registerNo).toBe(24)
+    })
+
+    it('refuses an S.No another set already has, and says which', async () => {
+      await service.createCubeTest({ ...set, sampleCode: 'A', registerNo: 24 })
+      await expect(service.createCubeTest({ ...set, sampleCode: 'B', pourLocation: 'SBR raft', registerNo: 24 }))
+        .rejects.toThrow('Register S.No 24 is already set A')
+    })
+
+    it('stores each cube weight beside its load, in grams, at the break', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-024', registerNo: 24 })
+      const u = await service.record7DayBreak(c.id, { loads7dKn: [510, 530, 500], weights7dG: [8240, '8.192', 8224], breakDate: '2026-09-22', signedKipl: true })
+      expect([u.weight7d1G, u.weight7d2G, u.weight7d3G]).toEqual([8240, 8192, 8224])
+      expect(u.avgStrength7dMpa).toBe(22.82)
+      expect(u.signedKipl7d).toBe(true)
+      await expect(service.record7DayBreak(c.id, { loads7dKn: [510, 0, 500], weights7dG: [8240, 8192, 8224] }))
+        .rejects.toThrow('Cube 2 has a weight but no crushing load')
+    })
+
+    it('takes UEED’s signature and late weights without touching the result', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-024', registerNo: 24 })
+      await service.record7DayBreak(c.id, { loads7dKn: [510, 530, 500], breakDate: '2026-09-22' })
+      await service.record28DayBreak(c.id, { loads28dKn: [790, 810, 760], breakDate: '2026-10-13' })
+      const u = await service.updateCubeRegister(c.id, { weights28dG: [8321, 8290, 8271], signedUeed28d: true })
+      expect([u.weight28d1G, u.weight28d2G, u.weight28d3G]).toEqual([8321, 8290, 8271])
+      expect(u.signedUeed28d).toBe(true)
+      expect(u.avgStrength28dMpa).toBe(34.96)
+      expect(u.overallStatus).toBe('COMPLETED_PASSED')
+    })
+
+    it('has nothing to sign or weigh before the cubes are crushed', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-028', registerNo: 28 })
+      await expect(service.updateCubeRegister(c.id, { signedKipl7d: true })).rejects.toThrow('Nothing to sign yet')
+      await expect(service.updateCubeRegister(c.id, { weights7dG: [8240] })).rejects.toThrow('has not been crushed')
+      await expect(service.updateCubeRegister(c.id, { registerNo: '2.5' })).rejects.toThrow('whole number')
+    })
+  })
 })

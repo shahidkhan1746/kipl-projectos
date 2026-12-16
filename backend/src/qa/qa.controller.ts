@@ -9,10 +9,13 @@ import { UserRole } from '../users/user.entity'
 import { ConcreteStrengthPredictorService } from './services/concrete-strength-predictor.service'
 import { ConcretePredictionRequestDto } from './dto/concrete-prediction.dto'
 import { StorageService } from '../storage/storage.service'
+import { QaEquipmentService } from './qa-equipment.service'
 
 /** A site photo: a phone camera at full size is 5–12 MB. */
 const PHOTO_MAX_BYTES = 15 * 1024 * 1024
 const PHOTO_TYPES = /^image\/(jpeg|png|webp)$/i
+/** A calibration certificate: the lab's PDF, or a photo of the paper. */
+const CERTIFICATE_TYPES = /^(image\/(jpeg|png|webp)|application\/pdf)$/i
 
 const QA_ROLES = [
   UserRole.SUPER_ADMIN,
@@ -29,6 +32,7 @@ export class QaController {
     private readonly svc: QaService,
     private readonly concretePredictor: ConcreteStrengthPredictorService,
     private readonly storage: StorageService,
+    private readonly equipment: QaEquipmentService,
   ) {}
 
   /**
@@ -54,6 +58,50 @@ export class QaController {
     }
     return stored
   }
+
+  // ── The site lab's CTM and its calibrations ─────────────────────────────
+
+  @Post('certificates/upload')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 1 },
+    fileFilter: (_req, file, done) => done(CERTIFICATE_TYPES.test(file.mimetype) ? null : new BadRequestException('A certificate must be a PDF or a JPEG, PNG or WebP photo'), CERTIFICATE_TYPES.test(file.mimetype)),
+  }))
+  async uploadCertificate(@UploadedFile() file: any) {
+    if (!file) throw new BadRequestException('Choose the certificate to upload')
+    const stored = await this.storage.upload(file, 'qa-certificates')
+    if (!/^https?:\/\//i.test(stored.url) || (process.env.NODE_ENV === 'production' && stored.url.includes('/api/v1/files?'))) {
+      throw new ServiceUnavailableException('File storage is not set up (Cloudinary or S3 under Settings, Storage), so the certificate would be lost on the next deploy.')
+    }
+    return stored
+  }
+
+  @Get('equipment')
+  listEquipment(@Query('projectId') pid: string) { return this.equipment.list(pid) }
+
+  @Post('equipment')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  createEquipment(@Body() body: any) { return this.equipment.create(body) }
+
+  @Patch('equipment/:id')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  updateEquipment(@Param('id') id: string, @Body() body: any) { return this.equipment.update(id, body) }
+
+  @Post('equipment/:id/calibrations')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  addCalibration(@Param('id') id: string, @Body() body: any, @Request() req: any) {
+    return this.equipment.addCalibration(id, body, req.user?.name ?? req.user?.email)
+  }
+
+  @Delete('calibrations/:id')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  removeCalibration(@Param('id') id: string) { return this.equipment.removeCalibration(id) }
 
   @Get('dashboard')
   dashboard(@Query('projectId') pid: string) { return this.svc.dashboard(pid) }
@@ -174,6 +222,14 @@ export class QaController {
   @HttpCode(HttpStatus.OK)
   record28DayBreak(@Param('id') id: string, @Body() body: any) {
     return this.svc.record28DayBreak(id, body)
+  }
+
+  /** The register's S.No, cube weights and KIPL/UEED signatures, filled in from the book. */
+  @Patch('cube-tests/:id')
+  @UseGuards(RolesGuard)
+  @Roles(...QA_ROLES)
+  updateCubeRegister(@Param('id') id: string, @Body() body: any) {
+    return this.svc.updateCubeRegister(id, body)
   }
 
   @Delete('cube-tests/:id')

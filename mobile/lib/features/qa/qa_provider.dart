@@ -249,6 +249,9 @@ class QaState {
   /// IS 456 acceptance by grade, over the whole register.
   final List<GradeAcceptance> cubeAcceptance;
 
+  /// The site lab's CTM and its calibration; null when none is recorded.
+  final LabCtm? labCtm;
+
   /// The cube register failed to load; the rest of QA may still have.
   final String? cubesError;
   final String? message;
@@ -265,6 +268,7 @@ class QaState {
     this.cubes = const [],
     this.cubeStats = const CubeStats(),
     this.cubeAcceptance = const [],
+    this.labCtm,
     this.cubesError,
     this.message,
     this.error,
@@ -281,6 +285,7 @@ class QaState {
     List<CubeTest>? cubes,
     CubeStats? cubeStats,
     List<GradeAcceptance>? cubeAcceptance,
+    LabCtm? Function()? labCtm,
     String? Function()? cubesError,
     String? message,
     String? error,
@@ -296,6 +301,7 @@ class QaState {
         cubes: cubes ?? this.cubes,
         cubeStats: cubeStats ?? this.cubeStats,
         cubeAcceptance: cubeAcceptance ?? this.cubeAcceptance,
+        labCtm: labCtm == null ? this.labCtm : labCtm(),
         cubesError: cubesError == null ? this.cubesError : cubesError(),
         message: message,
         error: error,
@@ -442,7 +448,14 @@ class QaNotifier extends StateNotifier<QaState> {
   Future<void> fetchCubeTests() async {
     final ticket = ++_cubeFetch;
     try {
+      // The CTM alongside: a lab register that fails to load hides only the
+      // calibration line, never the cubes.
+      final ctm = _dio
+          .get(ApiEndpoints.qaEquipment, queryParameters: {'projectId': _projectId})
+          .then((r) => LabCtm.site(r.data))
+          .catchError((Object _) => null);
       final res = await _dio.get(ApiEndpoints.qaCubeTests, queryParameters: {'projectId': _projectId});
+      final lab = await ctm;
       if (ticket != _cubeFetch) return;
       final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : const <String, dynamic>{};
       final items = jsonList(data['items'])
@@ -454,6 +467,7 @@ class QaNotifier extends StateNotifier<QaState> {
         cubes: items,
         cubeStats: stats,
         cubeAcceptance: acceptanceGrades(data),
+        labCtm: () => lab,
         cubesError: () => null,
       );
     } on DioException catch (error) {
@@ -510,6 +524,20 @@ class QaNotifier extends StateNotifier<QaState> {
         offlineMessage: 'Saved offline. The break will sync once connected.');
     if (why == null) {
       state = state.copyWith(message: state.message ?? (age == '7d' ? '7-day break recorded.' : '28-day break recorded.'));
+      await fetchCubeTests();
+    }
+    return why;
+  }
+
+  /// The register's own entries for a set: S.No, cube weights, and the KIPL
+  /// and UEED signatures. None of them changes a strength or a verdict.
+  /// Null on success, else why not.
+  Future<String?> updateCubeRegister(String cubeId, Map<String, dynamic> payload) async {
+    final why = await _write('PATCH', '${ApiEndpoints.qaCubeTests}/$cubeId', payload,
+        fallback: 'The register entry could not be saved.',
+        offlineMessage: 'Saved offline. The register entry will sync once connected.');
+    if (why == null) {
+      state = state.copyWith(message: state.message ?? 'Register entry saved.');
       await fetchCubeTests();
     }
     return why;
