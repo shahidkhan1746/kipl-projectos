@@ -1,11 +1,13 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, ServiceUnavailableException, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common'
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, Res, ServiceUnavailableException, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common'
+import type { Response } from 'express'
+import { Public } from '../auth/decorators/public.decorator'
 import { FileInterceptor } from '@nestjs/platform-express'
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard'
 import { RolesGuard } from '../auth/guards/roles.guard'
 import { Roles } from '../auth/decorators/roles.decorator'
 import { User, UserRole } from '../users/user.entity'
 import { FuelService } from './fuel.service'
-import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto, FuelReportQueryDto } from './fuel.dto'
+import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, FuelRegisterQueryDto, FuelSupplierDto, FuelVoidDto, FuelReportQueryDto, FuelReportFileQueryDto } from './fuel.dto'
 import { StorageService } from '../storage/storage.service'
 
 /** The same people who keep the Fleet logbook record fuel; managers correct and void. */
@@ -29,6 +31,9 @@ export class FuelController {
 
   /** The month as a report, for whoever can read the register. */
   @Get('report') report(@Query() q: FuelReportQueryDto, @Request() req: { user: User }) { return this.service.report(q, req.user) }
+
+  /** A ten-minute link to the month's report as a PDF, for the app to open in the phone's browser. */
+  @Get('report/link') reportLink(@Query() q: FuelReportQueryDto, @Request() req: { user: User }) { return this.service.reportLink(q, req.user) }
 
   @Post('entries') @Roles(...RECORD)
   create(@Body() dto: FuelEntryDto, @Request() req: { user: User }) { return this.service.createEntry(dto, req.user) }
@@ -83,4 +88,28 @@ export class FuelController {
 
   @Put('machines/:id') @Roles(...MANAGE)
   updateMachine(@Param('id', ParseUUIDPipe) id: string, @Body() dto: FuelMachineDto, @Request() req: { user: User }) { return this.service.updateMachine(id, dto, req.user) }
+}
+
+/**
+ * The PDF a report link opens. The phone's browser is not signed in, so this
+ * route is public: the link's signature, and the user it names checked again
+ * in FuelService.reportFile, are what authorise it.
+ */
+@Public()
+@Controller('fuel')
+export class FuelReportFileController {
+  constructor(private readonly service: FuelService) {}
+
+  @Get('report/file')
+  async file(@Query() q: FuelReportFileQueryDto, @Res() res: Response) {
+    const { pdf, fileName } = await this.service.reportFile(q, READ)
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${fileName}"`,
+      'Content-Length': String(pdf.length),
+      // The report carries the month's money: no shared cache keeps a copy.
+      'Cache-Control': 'private, no-store',
+    })
+    res.end(pdf)
+  }
 }

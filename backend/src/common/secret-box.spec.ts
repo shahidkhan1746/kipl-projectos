@@ -1,6 +1,6 @@
 import { createHmac } from 'crypto'
 import {
-  deriveKey, sealSecret, openSecret, signFileToken, verifyFileToken,
+  deriveKey, sealSecret, openSecret, signFileToken, verifyFileToken, signDownloadToken, verifyDownloadToken,
   readCookie, FILE_TOKEN_LABEL,
 } from './secret-box'
 
@@ -127,5 +127,27 @@ describe('readCookie', () => {
 
   it('is undefined with no header', () => {
     expect(readCookie(undefined, 'kipl_refresh')).toBeUndefined()
+  })
+})
+
+describe('download link signing', () => {
+  const later = Math.floor(Date.now() / 1000) + 600
+  const key = 'fuel-report|p1|2026-11|diesel|u1'
+
+  it('accepts its own signature until it lapses', () => {
+    const sig = signDownloadToken(key, later, SECRET)
+    expect(verifyDownloadToken(key, later, sig, SECRET)).toBe(true)
+    expect(verifyDownloadToken('fuel-report|p1|2026-10|diesel|u1', later, sig, SECRET)).toBe(false)
+    const past = Math.floor(Date.now() / 1000) - 1
+    expect(verifyDownloadToken(key, past, signDownloadToken(key, past, SECRET), SECRET)).toBe(false)
+  })
+
+  it('never passes as a file link, nor a file link as a download', () => {
+    expect(verifyFileToken(key, later, signDownloadToken(key, later, SECRET), SECRET)).toBe(false)
+    expect(verifyDownloadToken(key, later, signFileToken(key, later, SECRET), SECRET)).toBe(false)
+  })
+
+  it('refuses a download link that never expires', () => {
+    expect(verifyDownloadToken(key, 0, signDownloadToken(key, 0, SECRET), SECRET)).toBe(false)
   })
 })

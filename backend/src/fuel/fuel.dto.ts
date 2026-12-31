@@ -19,6 +19,13 @@ export class FuelReportQueryDto {
   @IsOptional() @IsIn(FUEL_TYPES) fuel?: (typeof FUEL_TYPES)[number]
 }
 
+/** A report download link, as the browser opens it: the report it names, whom it was made for, and its signature. */
+export class FuelReportFileQueryDto extends FuelReportQueryDto {
+  @IsUUID() uid: string
+  @Matches(/^\d{1,12}$/, { message: 'exp must be a whole number' }) exp: string
+  @Matches(/^[0-9a-f]{32}$/, { message: 'sig is not a link signature' }) sig: string
+}
+
 export class FuelEntryDto {
   @IsUUID() projectId: string
   @IsIn(FUEL_ENTRY_TYPES) entryType: (typeof FUEL_ENTRY_TYPES)[number]

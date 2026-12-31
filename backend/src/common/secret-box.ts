@@ -73,19 +73,44 @@ function payload(key: string, exp: number) {
  * link that is genuinely meant to lapse.
  */
 export function signFileToken(key: string, exp: number, secret: string) {
-  return createHmac('sha256', deriveKey(secret, FILE_TOKEN_LABEL))
+  return signUnder(FILE_TOKEN_LABEL, key, exp, secret)
+}
+
+export function verifyFileToken(key: string, exp: number, sig: string, secret: string) {
+  return verifyUnder(FILE_TOKEN_LABEL, key, exp, sig, secret)
+}
+
+/**
+ * The label for links to an API route that a signature authorises rather
+ * than a session: a report the phone opens in its browser, which is not
+ * signed in. Its own label, so a download link can never pass as a file link,
+ * or a file link as a download.
+ */
+export const DOWNLOAD_TOKEN_LABEL = 'kipl.download-link.v1'
+
+export function signDownloadToken(key: string, exp: number, secret: string) {
+  return signUnder(DOWNLOAD_TOKEN_LABEL, key, exp, secret)
+}
+
+/** A download link must lapse: one that never expires is refused here. */
+export function verifyDownloadToken(key: string, exp: number, sig: string, secret: string) {
+  return exp > 0 && verifyUnder(DOWNLOAD_TOKEN_LABEL, key, exp, sig, secret)
+}
+
+function signUnder(label: string, key: string, exp: number, secret: string) {
+  return createHmac('sha256', deriveKey(secret, label))
     .update(payload(key, exp))
     .digest('hex')
     .slice(0, 32)
 }
 
-export function verifyFileToken(key: string, exp: number, sig: string, secret: string) {
+function verifyUnder(label: string, key: string, exp: number, sig: string, secret: string) {
   // Integer only: a fractional expiry is the other half of the collision the
   // length prefix closes — ("a", 1.5) and ("a.1", 5) serialise alike under any
   // scheme that just joins the two with a dot.
   if (!key || !sig || !Number.isInteger(exp) || exp < 0) return false
   if (exp > 0 && exp * 1000 < Date.now()) return false
-  const expected = signFileToken(key, exp, secret)
+  const expected = signUnder(label, key, exp, secret)
   // Compared over fixed-width buffers: `===` on strings returns as soon as two
   // characters differ, which leaks how much of a guess was correct.
   if (expected.length !== sig.length) return false

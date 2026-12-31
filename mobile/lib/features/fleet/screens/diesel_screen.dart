@@ -11,6 +11,7 @@ import '../../../shared/widgets/state_views.dart';
 import '../diesel_provider.dart';
 import '../widgets/diesel_visuals.dart';
 import '../widgets/pump_payment_sheet.dart';
+import '../widgets/fuel_report_sheet.dart';
 
 /// The site's diesel register on the phone: issue to a machine at the tank,
 /// enter a purchase, and see what is left.
@@ -71,6 +72,8 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
   String get _fuelTitle => _isPetrol ? 'Petrol' : 'Diesel';
   StateNotifierProvider<DieselNotifier, DieselState> get _provider =>
       _isPetrol ? petrolProvider : dieselProvider;
+
+  void _openReport() => showFuelReportSheet(context, provider: _provider, fuel: _fuel);
 
   /// A diesel purchase is from the usual pump at its price, unless changed:
   /// fill both in so the bill works itself out. Petrol receipts stay explicit.
@@ -168,6 +171,14 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
     return Scaffold(
       appBar: AppBar(
         title: Text('$_fuelTitle register'),
+        actions: [
+          IconButton(
+            key: const ValueKey('monthlyReport'),
+            tooltip: 'Monthly report (PDF)',
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+            onPressed: _openReport,
+          ),
+        ],
         bottom: TabBar(
           controller: _tabs,
           tabs: const [Tab(text: 'Record'), Tab(text: 'Stock')],
@@ -533,6 +544,17 @@ class _DieselScreenState extends ConsumerState<DieselScreen>
           for (final e in state.entries) _EntryTile(entry: e, machine: state.machine(e.machineId)),
           if (state.entries.isEmpty)
             Text('Nothing recorded this month yet.', style: theme.textTheme.bodySmall),
+          const SizedBox(height: Space.xl),
+          // The same as the button in the bar, where someone reading the month looks for it.
+          SizedBox(
+            height: Sizes.control,
+            child: OutlinedButton.icon(
+              key: const ValueKey('monthlyReportBottom'),
+              onPressed: _openReport,
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Monthly report (PDF)'),
+            ),
+          ),
         ],
       ),
     );

@@ -4,8 +4,7 @@ import { ConfigService } from '@nestjs/config'
 import { Repository } from 'typeorm'
 import { createReadStream } from 'fs'
 import { randomBytes } from 'crypto'
-import { signFileToken, verifyFileToken } from '../common/secret-box'
-import { v4 as uuid } from 'uuid'
+import { signDownloadToken, signFileToken, verifyDownloadToken, verifyFileToken } from '../common/secret-box'
 import { promises as fs } from 'fs'
 import { join, extname } from 'path'
 import type { S3Client } from '@aws-sdk/client-s3'
@@ -15,6 +14,10 @@ import type { S3Client } from '@aws-sdk/client-s3'
 const cloudinaryLib = (): typeof import('cloudinary').v2 => require('cloudinary').v2
 const s3Lib = (): typeof import('@aws-sdk/client-s3') => require('@aws-sdk/client-s3')
 const sharpLib = (): typeof import('sharp') => require('sharp')
+// uuid ships as ESM only. Loaded when an upload is named, like the libraries
+// above, so a service that imports this one for its link signing does not pull
+// it into places that cannot load ESM (the Jest runtime).
+const uuid = (): string => (require('uuid') as typeof import('uuid')).v4()
 import { StorageConfig } from './storage-config.entity'
 
 export interface UploadedPhoto { url: string; key: string }
@@ -76,6 +79,28 @@ export class StorageService {
     const sig = signFileToken(key, exp, this.signingSecret())
     const base = (this.config.get('PUBLIC_URL') ?? this.config.get('API_URL') ?? PUBLIC_URL).replace(/\/$/, '')
     return `${base}/api/v1/files?key=${encodeURIComponent(key)}&exp=${exp}&sig=${sig}`
+  }
+
+  /**
+   * A short-lived link to an API route, authorised by its signature instead
+   * of a session: the phone opens it in its browser, which is not signed in,
+   * and the browser saves what comes back. `key` is what the route will
+   * rebuild from the link's own parameters and check the signature against.
+   */
+  signedDownloadUrl(route: string, params: Record<string, string>, key: string, ttlSeconds: number) {
+    const exp = Math.floor(Date.now() / 1000) + Math.max(1, Math.floor(ttlSeconds))
+    const sig = signDownloadToken(key, exp, this.signingSecret())
+    const base = (this.config.get('PUBLIC_URL') ?? this.config.get('API_URL') ?? PUBLIC_URL).replace(/\/$/, '')
+    const query = new URLSearchParams({ ...params, exp: String(exp), sig }).toString()
+    // The path as well as the full address: the app joins the path to the API
+    // address it already reaches, whatever this server believes its own to be.
+    const path = `${route.replace(/^\//, '')}?${query}`
+    return { url: `${base}/api/v1/${path}`, path, expiresAt: new Date(exp * 1000).toISOString() }
+  }
+
+  /** Whether a download link's signature holds for `key` and has not lapsed. */
+  verifyDownloadUrl(key: string, exp: number, sig: string) {
+    return verifyDownloadToken(key, exp, String(sig || ''), this.signingSecret())
   }
 
   async readLocal(key: string, exp?: number, sig?: string) {
