@@ -177,7 +177,13 @@ export class ProjectScopeInterceptor implements NestInterceptor {
         return this.scoped(next, allowed, method, path)
       }
       if (allowed.length === 1) {
-        req.query = { ...(req.query || {}), projectId: allowed[0] }
+        // Express 5 makes req.query a getter with no setter, so it is
+        // redefined on the request rather than assigned (assigning threw, a
+        // 500 on every GET a one-project user made without a projectId).
+        Object.defineProperty(req, 'query', {
+          value: { ...(req.query || {}), projectId: allowed[0] },
+          writable: true, configurable: true, enumerable: true,
+        })
       } else if (allowed.length === 0) {
         throw new ForbiddenException('No project assigned')
       } else {

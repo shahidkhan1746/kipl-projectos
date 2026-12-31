@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, Optional } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
-import { crushedCubes, registerCubes, weightGrams } from './cube-register'
+import { breakLine, crushedCubes, numOrNull, registerCubes, requestFlag, weightGrams, type BreakLine } from './cube-register'
 import { OpsEvents } from '../ops-sync/ops-events'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, Not, Repository } from 'typeorm'
@@ -570,7 +570,65 @@ export class QaService {
       registerNo,
     })
 
-    return this.cubeRepo.save(cube)
+    return this.saveRegisterEntry(cube)
+  }
+
+  /**
+   * Saves a set whose S.No was just checked as free. Two people entering the
+   * same S.No at once both pass that check; the database's unique index then
+   * refuses the second, which is the same answer as the check, not a 500.
+   */
+  private async saveRegisterEntry(cube: CubeTest): Promise<CubeTest> {
+    try {
+      return await this.cubeRepo.save(cube)
+    } catch (e: any) {
+      const code = e?.code ?? e?.driverError?.code
+      const constraint = e?.constraint ?? e?.driverError?.constraint
+      if (code === '23505' && constraint === 'uq_qa_cube_tests_register_no') {
+        throw new ConflictException(`Register S.No ${cube.registerNo} was taken by another set a moment ago. Check the register and choose the next one.`)
+      }
+      throw e
+    }
+  }
+
+  /** A yes or no from the request, refused when it is neither (see requestFlag). */
+  private flag(value: unknown, name: string): boolean | undefined {
+    try {
+      return requestFlag(value)
+    } catch (e: any) {
+      throw new BadRequestException(`${name} ${e?.message ?? 'must be true or false'}`)
+    }
+  }
+
+  /**
+   * Stores one day's break on the set, as a first entry or a correction (see
+   * breakLine): what a correction does not restate is kept, and a changed line
+   * loses the day's signatures, to be signed again.
+   */
+  private storeBreak(cube: CubeTest, age: '7d' | '28d', crushed: { loadKn: number; weightG: number | null }[], dto: { weightsSent: boolean; signedKipl: unknown; signedUeed: unknown; date: string }) {
+    const signedKipl = this.flag(dto.signedKipl, 'signedKipl')
+    const signedUeed = this.flag(dto.signedUeed, 'signedUeed')
+    const before: BreakLine = age === '7d'
+      ? { loadsKn: [cube.load7d1Kn, cube.load7d2Kn, cube.load7d3Kn].map(numOrNull), weightsG: [cube.weight7d1G, cube.weight7d2G, cube.weight7d3G].map(numOrNull), date: cube.break7dDate ?? null }
+      : { loadsKn: [cube.load28d1Kn, cube.load28d2Kn, cube.load28d3Kn].map(numOrNull), weightsG: [cube.weight28d1G, cube.weight28d2G, cube.weight28d3G].map(numOrNull), date: cube.break28dDate ?? null }
+    const { line, changed } = breakLine(before, crushed, dto.weightsSent, dto.date)
+    const [l1, l2, l3] = line.loadsKn.map(l => l ?? undefined)
+    const [w1, w2, w3] = line.weightsG
+    const kipl = changed ? false : signedKipl
+    const ueed = changed ? false : signedUeed
+    if (age === '7d') {
+      cube.load7d1Kn = l1; cube.load7d2Kn = l2; cube.load7d3Kn = l3
+      cube.weight7d1G = w1; cube.weight7d2G = w2; cube.weight7d3G = w3
+      if (kipl !== undefined) cube.signedKipl7d = kipl
+      if (ueed !== undefined) cube.signedUeed7d = ueed
+      cube.break7dDate = dto.date
+    } else {
+      cube.load28d1Kn = l1; cube.load28d2Kn = l2; cube.load28d3Kn = l3
+      cube.weight28d1G = w1; cube.weight28d2G = w2; cube.weight28d3G = w3
+      if (kipl !== undefined) cube.signedKipl28d = kipl
+      if (ueed !== undefined) cube.signedUeed28d = ueed
+      cube.break28dDate = dto.date
+    }
   }
 
   /**
@@ -607,10 +665,10 @@ export class QaService {
     registerNo?: number | string | null
     weights7dG?: unknown[]
     weights28dG?: unknown[]
-    signedKipl7d?: boolean
-    signedUeed7d?: boolean
-    signedKipl28d?: boolean
-    signedUeed28d?: boolean
+    signedKipl7d?: unknown
+    signedUeed7d?: unknown
+    signedKipl28d?: unknown
+    signedUeed28d?: unknown
   }) {
     const cube = await this.cubeRepo.findOne({ where: { id } })
     if (!cube) throw new NotFoundException('Cube test record not found')
@@ -637,25 +695,26 @@ export class QaService {
     setWeights('28d', dto.weights28dG)
 
     // A signature is against a day's results: there is nothing to sign before the break.
-    const sign = (field: 'signedKipl7d' | 'signedUeed7d' | 'signedKipl28d' | 'signedUeed28d', value: boolean | undefined, tested: boolean, day: string) => {
+    const sign = (field: 'signedKipl7d' | 'signedUeed7d' | 'signedKipl28d' | 'signedUeed28d', raw: unknown, tested: boolean, day: string) => {
+      const value = this.flag(raw, field)
       if (value === undefined) return
       if (value && !tested) throw new BadRequestException(`Nothing to sign yet: the ${day} cubes have not been crushed`)
-      cube[field] = Boolean(value)
+      cube[field] = value
     }
     sign('signedKipl7d', dto.signedKipl7d, !!cube.break7dDate, '7-day')
     sign('signedUeed7d', dto.signedUeed7d, !!cube.break7dDate, '7-day')
     sign('signedKipl28d', dto.signedKipl28d, !!cube.break28dDate, '28-day')
     sign('signedUeed28d', dto.signedUeed28d, !!cube.break28dDate, '28-day')
 
-    return this.cubeRepo.save(cube)
+    return this.saveRegisterEntry(cube)
   }
 
   async record7DayBreak(id: string, dto: {
     loads7dKn: number[]
     /** Each cube's weight, grams (or kg), in the same order as the loads. */
     weights7dG?: unknown[]
-    signedKipl?: boolean
-    signedUeed?: boolean
+    signedKipl?: unknown
+    signedUeed?: unknown
     curingTempCelsius?: number
     breakDate?: string
     technicianName?: string
@@ -694,20 +753,16 @@ export class QaService {
       status7d = 'AT_RISK'
     }
 
-    cube.load7d1Kn = loads[0] ?? undefined
-    cube.load7d2Kn = loads[1] ?? undefined
-    cube.load7d3Kn = loads[2] ?? undefined
-    cube.weight7d1G = cubes7d[0]?.weightG ?? null
-    cube.weight7d2G = cubes7d[1]?.weightG ?? null
-    cube.weight7d3G = cubes7d[2]?.weightG ?? null
-    if (dto.signedKipl !== undefined) cube.signedKipl7d = Boolean(dto.signedKipl)
-    if (dto.signedUeed !== undefined) cube.signedUeed7d = Boolean(dto.signedUeed)
+    // When it was actually crushed, which is not necessarily when it was due;
+    // a correction that does not say keeps the day already recorded.
+    const date = dto.breakDate || cube.break7dDate || new Date().toISOString().split('T')[0]
+    this.storeBreak(cube, '7d', cubes7d, { weightsSent: dto.weights7dG !== undefined, signedKipl: dto.signedKipl, signedUeed: dto.signedUeed, date })
     cube.avgStrength7dMpa = avgStrength7dMpa
     cube.predicted28dMpa = predicted28dMpa
     cube.status7d = status7d
-    cube.overallStatus = '7D_TESTED'
-    // When it was actually crushed, which is not necessarily when it was due.
-    cube.break7dDate = dto.breakDate || new Date().toISOString().split('T')[0]
+    // Correcting the 7-day line after the 28-day break leaves the set's
+    // outcome as the 28-day break decided it.
+    if (!cube.break28dDate) cube.overallStatus = '7D_TESTED'
     if (dto.technicianName) cube.technicianName = dto.technicianName
     if (dto.remarks) cube.remarks = cube.remarks ? `${cube.remarks}\n7D: ${dto.remarks}` : dto.remarks
 
@@ -718,8 +773,8 @@ export class QaService {
     loads28dKn: number[]
     /** Each cube's weight, grams (or kg), in the same order as the loads. */
     weights28dG?: unknown[]
-    signedKipl?: boolean
-    signedUeed?: boolean
+    signedKipl?: unknown
+    signedUeed?: unknown
     breakDate?: string
     technicianName?: string
     remarks?: string
@@ -735,7 +790,7 @@ export class QaService {
     if (loads.length > 3) throw new BadRequestException('A break is three cubes: give three loads, not ' + loads.length)
     // An early crush is not a 28-day result, and IS 456 acceptance would
     // count it as one.
-    const crushed = dto.breakDate || new Date().toISOString().split('T')[0]
+    const crushed = dto.breakDate || cube.break28dDate || new Date().toISOString().split('T')[0]
     if (cube.test28dDate && crushed < cube.test28dDate) {
       throw new BadRequestException(`The 28-day break for this set falls on ${cube.test28dDate}; ${crushed} is too early`)
     }
@@ -747,18 +802,10 @@ export class QaService {
     const status28d = passed ? 'PASSED' : 'FAILED'
     const overallStatus = passed ? 'COMPLETED_PASSED' : 'COMPLETED_FAILED'
 
-    cube.load28d1Kn = loads[0] ?? undefined
-    cube.load28d2Kn = loads[1] ?? undefined
-    cube.load28d3Kn = loads[2] ?? undefined
-    cube.weight28d1G = cubes28d[0]?.weightG ?? null
-    cube.weight28d2G = cubes28d[1]?.weightG ?? null
-    cube.weight28d3G = cubes28d[2]?.weightG ?? null
-    if (dto.signedKipl !== undefined) cube.signedKipl28d = Boolean(dto.signedKipl)
-    if (dto.signedUeed !== undefined) cube.signedUeed28d = Boolean(dto.signedUeed)
+    this.storeBreak(cube, '28d', cubes28d, { weightsSent: dto.weights28dG !== undefined, signedKipl: dto.signedKipl, signedUeed: dto.signedUeed, date: crushed })
     cube.avgStrength28dMpa = avgStrength28dMpa
     cube.status28d = status28d
     cube.overallStatus = overallStatus
-    cube.break28dDate = dto.breakDate || new Date().toISOString().split('T')[0]
     if (dto.technicianName) cube.technicianName = dto.technicianName
     if (dto.remarks) cube.remarks = cube.remarks ? `${cube.remarks}\n28D: ${dto.remarks}` : dto.remarks
 

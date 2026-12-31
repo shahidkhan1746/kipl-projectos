@@ -352,4 +352,80 @@ describe('QaService - Cube Tests Laboratory', () => {
       await expect(service.updateCubeRegister(c.id, { registerNo: '2.5' })).rejects.toThrow('whole number')
     })
   })
+
+  describe('correcting a break already in the register', () => {
+    const set = { projectId: 'proj-1', pourLocation: 'SBR raft', grade: 'M30', castDate: '2026-09-15' }
+    const first = { loads7dKn: [510, 530, 500], weights7dG: [8240, 8192, 8224], breakDate: '2026-09-22', signedKipl: true, signedUeed: true }
+
+    it('takes "false" as no, and refuses what is neither yes nor no', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-030', registerNo: 30 })
+      await service.record7DayBreak(c.id, { loads7dKn: [510, 530, 500], breakDate: '2026-09-22' })
+      const u = await service.updateCubeRegister(c.id, { signedKipl7d: 'false', signedUeed7d: 'true' })
+      expect(u.signedKipl7d).toBe(false)
+      expect(u.signedUeed7d).toBe(true)
+      await expect(service.updateCubeRegister(c.id, { signedKipl7d: 'yes' })).rejects.toThrow('signedKipl7d must be true or false')
+      await expect(service.record7DayBreak(c.id, { loads7dKn: [510, 530, 500], signedKipl: 'false' }))
+        .resolves.toMatchObject({ signedKipl7d: false })
+    })
+
+    it('keeps the weights when a load is corrected and the weights are not sent again', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-031', registerNo: 31 })
+      await service.record7DayBreak(c.id, first)
+      const u = await service.record7DayBreak(c.id, { loads7dKn: [510, 520, 500], breakDate: '2026-09-22' })
+      expect([u.weight7d1G, u.weight7d2G, u.weight7d3G]).toEqual([8240, 8192, 8224])
+      expect(u.load7d2Kn).toBe(520)
+    })
+
+    it('drops the signatures when the numbers change, even with the old ticks sent back', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-032', registerNo: 32 })
+      await service.record7DayBreak(c.id, first)
+      // The form opens with the old ticks set; a corrected load sends them back.
+      const u = await service.record7DayBreak(c.id, { ...first, loads7dKn: [510, 520, 500] })
+      expect(u.signedKipl7d).toBe(false)
+      expect(u.signedUeed7d).toBe(false)
+      // Signed again on the corrected line.
+      const signed = await service.updateCubeRegister(c.id, { signedKipl7d: true })
+      expect(signed.signedKipl7d).toBe(true)
+    })
+
+    it('keeps the signatures when the same break arrives again unchanged', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-033', registerNo: 33 })
+      await service.record7DayBreak(c.id, first)
+      // The app's offline queue replays a POST whose reply was lost; decimals come back from Postgres as strings.
+      Object.assign(cubesInDb.find(x => x.id === c.id), { load7d1Kn: '510.00', weight7d1G: '8240.0' })
+      const u = await service.record7DayBreak(c.id, first)
+      expect(u.signedKipl7d).toBe(true)
+      expect(u.signedUeed7d).toBe(true)
+    })
+
+    it('keeps the day crushed when a correction does not give one', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-034', registerNo: 34 })
+      await service.record7DayBreak(c.id, first)
+      await service.record28DayBreak(c.id, { loads28dKn: [790, 810, 760], breakDate: '2026-10-13' })
+      const u7 = await service.record7DayBreak(c.id, { loads7dKn: [510, 520, 500] })
+      expect(u7.break7dDate).toBe('2026-09-22')
+      const u28 = await service.record28DayBreak(c.id, { loads28dKn: [790, 800, 760] })
+      expect(u28.break28dDate).toBe('2026-10-13')
+    })
+
+    it('leaves the 28-day outcome alone when the 7-day line is corrected after it', async () => {
+      const c = await service.createCubeTest({ ...set, sampleCode: 'REG-035', registerNo: 35 })
+      await service.record7DayBreak(c.id, first)
+      await service.record28DayBreak(c.id, { loads28dKn: [790, 810, 760], breakDate: '2026-10-13' })
+      const u = await service.record7DayBreak(c.id, { loads7dKn: [510, 520, 500] })
+      expect(u.overallStatus).toBe('COMPLETED_PASSED')
+    })
+
+    it('answers an S.No taken a moment earlier by someone else with a conflict, not a 500', async () => {
+      const clash = Object.assign(new Error('duplicate key value violates unique constraint "uq_qa_cube_tests_register_no"'), {
+        code: '23505', constraint: 'uq_qa_cube_tests_register_no',
+      })
+      cubeRepo.save.mockRejectedValueOnce(clash)
+      await expect(service.createCubeTest({ ...set, sampleCode: 'REG-036', registerNo: 36 }))
+        .rejects.toThrow('Register S.No 36 was taken by another set a moment ago')
+      const other = Object.assign(new Error('connection lost'), { code: '57P01' })
+      cubeRepo.save.mockRejectedValueOnce(other)
+      await expect(service.createCubeTest({ ...set, sampleCode: 'REG-037', registerNo: 37 })).rejects.toBe(other)
+    })
+  })
 })

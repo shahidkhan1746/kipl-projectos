@@ -1104,6 +1104,11 @@ export default function QaPage() {
                 <SignBoxes kipl={breakForm.signedKipl} ueed={breakForm.signedUeed}
                   onKipl={v => setBreakForm(f => ({ ...f, signedKipl: v }))}
                   onUeed={v => setBreakForm(f => ({ ...f, signedUeed: v }))} />
+                {(breakModal.type === '7d' ? breakModal.cube?.break7dDate : breakModal.cube?.break28dDate) && (
+                  <div style={{ fontSize:11, color:C.text3, marginTop:6 }}>
+                    Changing a load, weight or the date clears this line's KIPL and UEED signatures. Sign it again once corrected.
+                  </div>
+                )}
               </div>
 
               {/* Real-time Math Summary Card */}

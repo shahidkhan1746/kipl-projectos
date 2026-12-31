@@ -64,7 +64,7 @@ export interface RegisterCube {
   strengthNmm2: number | null
 }
 
-const numOrNull = (v: unknown): number | null => {
+export const numOrNull = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
@@ -97,4 +97,68 @@ export function crushedCubes(loads: unknown[] = [], weights: unknown[] = []): { 
     out.push({ loadKn: load, weightG: weight })
   }
   return out
+}
+
+/**
+ * A yes or no from a request body: true or false, or the "true"/"false" and
+ * 1/0 that a form field or the app's offline queue can carry. Anything else is
+ * an error, never taken as yes (Boolean("false") is true, which once marked a
+ * line signed). Undefined or null: the request did not say.
+ */
+export function requestFlag(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined
+  if (value === true || value === 'true' || value === 1 || value === '1') return true
+  if (value === false || value === 'false' || value === 0 || value === '0') return false
+  throw new RangeError(`must be true or false, not "${String(value)}"`)
+}
+
+/** One day's line in the register: up to three loads (kN), their weights (g), the day crushed. */
+export interface BreakLine {
+  loadsKn: (number | null)[]
+  weightsG: (number | null)[]
+  date: string | null
+}
+
+/**
+ * Equal as the register's columns hold them: loads to 0.01 kN, weights to
+ * 0.1 g. A replayed 510.123 kN is the 510.12 stored, not a correction.
+ */
+const sameAt = (dp: number) => (a: number | null, b: number | null) =>
+  a == null ? b == null : b != null && Math.round(a * 10 ** dp) === Math.round(b * 10 ** dp)
+const sameLoad = sameAt(2)
+const sameWeight = sameAt(1)
+
+/**
+ * The line a break leaves in the register, as a first entry or a correction.
+ *
+ * A correction keeps what it does not restate: the weights, taken before the
+ * crush, so a mistyped load leaves them as they were (unless the number of
+ * cubes changed, and they can no longer be matched to theirs), and the day the
+ * cubes were crushed.
+ *
+ * A signature is against the numbers it was given on. When a correction
+ * changes the line, `changed` is true and the day's KIPL and UEED signatures
+ * no longer stand, whatever the request carried: the forms open with the old
+ * ticks still set. The corrected line is signed again.
+ */
+export function breakLine(
+  before: BreakLine | null,
+  crushed: { loadKn: number; weightG: number | null }[],
+  weightsSent: boolean,
+  date: string,
+): { line: BreakLine; changed: boolean } {
+  const at = <T>(list: T[], i: number) => list[i] ?? null
+  const loadsKn = [0, 1, 2].map(i => crushed[i]?.loadKn ?? null)
+  const recorded = before?.date ? before : null
+  const sameCount = recorded != null && recorded.loadsKn.filter(l => l != null && l > 0).length === crushed.length
+  const weightsG = recorded && !weightsSent && sameCount
+    ? [0, 1, 2].map(i => (i < crushed.length ? at(recorded.weightsG, i) : null))
+    : [0, 1, 2].map(i => crushed[i]?.weightG ?? null)
+  const line = { loadsKn, weightsG, date }
+  const changed = recorded != null && (
+    recorded.date !== date ||
+    loadsKn.some((l, i) => !sameLoad(l, at(recorded.loadsKn, i))) ||
+    weightsG.some((w, i) => !sameWeight(w, at(recorded.weightsG, i)))
+  )
+  return { line, changed }
 }
