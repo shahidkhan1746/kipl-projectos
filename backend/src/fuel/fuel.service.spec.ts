@@ -1,6 +1,7 @@
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException } from '@nestjs/common'
 import { FindOperator } from 'typeorm'
-import { FuelService, siteToday } from './fuel.service'
+import { FuelService, REPORT_LINK_TTL_SECONDS, siteToday } from './fuel.service'
+import { StorageService } from '../storage/storage.service'
 import { FuelEntry, FuelMachine } from './fuel.entity'
 import { FleetLog } from '../fleet/fleet-log.entity'
 import { plainToInstance } from 'class-transformer'
@@ -45,7 +46,7 @@ function memoryRepo<T extends { id?: string }>(rows: T[]) {
 const PROJECT = '4a5176c7-0f53-42cc-bbd8-1a7259648a96'
 const user = { id: 'u1', name: 'Site Engineer' } as any
 
-function setup(opts: { pump?: boolean } = {}) {
+function setup(opts: { pump?: boolean; dataSource?: any; storage?: any } = {}) {
   const machines = memoryRepo<Partial<FuelMachine>>([
     { id: 'pc210', projectId: PROJECT, name: 'Komatsu PC210 excavator', ownership: 'owned', operator: 'Rinku', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'PC210, Poclain', active: true },
     { id: 'sany', projectId: PROJECT, name: 'Sany excavator', ownership: 'hired', ownerName: 'Wani Infra', fuelType: 'diesel', meterUnit: 'hours', logbookNames: 'Sany', active: true },
@@ -64,7 +65,7 @@ function setup(opts: { pump?: boolean } = {}) {
   const logbook: any = memoryRepo<any>([])
   const qb: any = { select: () => qb, addSelect: () => qb, where: () => qb, groupBy: () => qb, getRawMany: async () => [] }
   logbook.createQueryBuilder = () => qb
-  const service = new FuelService(entries as any, machines as any, logbook, projects as any, suppliers as any, payments as any)
+  const service = new FuelService(entries as any, machines as any, logbook, projects as any, suppliers as any, payments as any, opts.dataSource, opts.storage)
   return { service, entries, machines, projects, suppliers, payments }
 }
 
@@ -481,5 +482,78 @@ describe('FuelService petrol isolation and monthly report signOff', () => {
       preparedBy: { name: 'Site Accountant', title: 'Accountant' },
       projectManager: { name: 'Gowhar Shah', title: 'Project Manager' },
     })
+  })
+})
+
+describe('FuelService report download link', () => {
+  const READERS = ['engineer', 'supervisor', 'project_manager', 'accounts'] as any
+  const engineer = () => ({ id: 'u1', name: 'Zubair Ahmad Shah', role: 'engineer', isActive: true }) as any
+
+  function linked(people: any[] = [engineer()]) {
+    const config = { get: (k: string) => ({ JWT_SECRET: 'a-test-secret-for-download-links', PUBLIC_URL: 'https://api.example.test' } as Record<string, string>)[k] }
+    const storage = new StorageService({} as any, config as any)
+    const dataSource = {
+      getRepository: () => ({ findOne: async ({ where }: any) => people.find(p => p.id === where.id) ?? null }),
+      query: async () => [],
+    }
+    return { ...setup({ pump: true, dataSource, storage }), people }
+  }
+  /** The link's query, as the browser sends it back. */
+  const queryOf = (url: string) => Object.fromEntries(new URL(url).searchParams) as any
+
+  it('gives a ten-minute link to the month as a PDF, for the report it names and the user it was made for', async () => {
+    const { service } = linked()
+    const before = Math.floor(Date.now() / 1000)
+    const link = await service.reportLink({ projectId: PROJECT, month: '2026-11' }, engineer())
+    expect(link.fileName).toBe('KIPL-diesel-report-2026-11.pdf')
+    expect(link.url.startsWith('https://api.example.test/api/v1/fuel/report/file?')).toBe(true)
+    // The path, for the app to join to the API address it already reaches.
+    expect(link.url).toBe(`https://api.example.test/api/v1/${link.path}`)
+    const q = queryOf(link.url)
+    expect(q).toMatchObject({ projectId: PROJECT, month: '2026-11', fuel: 'diesel', uid: 'u1' })
+    expect(Number(q.exp) - before).toBeGreaterThanOrEqual(REPORT_LINK_TTL_SECONDS)
+    expect(Number(q.exp) - before).toBeLessThanOrEqual(REPORT_LINK_TTL_SECONDS + 2)
+    expect(q.sig).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it('refuses a month not yet begun, and a project the user is not on, before giving a link', async () => {
+    const { service, projects } = linked()
+    await expect(service.reportLink({ projectId: PROJECT, month: `${Number(siteToday().slice(0, 4)) + 1}-01` }, engineer()))
+      .rejects.toBeInstanceOf(BadRequestException)
+    projects.allowedProjectIds.mockResolvedValueOnce(['another-project'] as any)
+    await expect(service.reportLink({ projectId: PROJECT, month: '2026-11' }, engineer())).rejects.toBeInstanceOf(ForbiddenException)
+  })
+
+  it('opens the PDF its own link names', async () => {
+    const { service } = linked()
+    const link = await service.reportLink({ projectId: PROJECT, month: '2026-11', fuel: 'petrol' }, engineer())
+    const file = await service.reportFile(queryOf(link.url), READERS)
+    expect(file.fileName).toBe('KIPL-petrol-report-2026-11.pdf')
+    expect(file.pdf.subarray(0, 5).toString()).toBe('%PDF-')
+  })
+
+  it('refuses a link that was altered, has lapsed, or names someone no longer allowed', async () => {
+    const { service, people } = linked()
+    const q = queryOf((await service.reportLink({ projectId: PROJECT, month: '2026-11' }, engineer())).url)
+    // Another month, fuel or person on the same signature.
+    for (const changed of [{ month: '2026-10' }, { fuel: 'petrol' }, { uid: 'u2' }, { sig: '0'.repeat(32) }]) {
+      await expect(service.reportFile({ ...q, ...changed }, READERS)).rejects.toBeInstanceOf(ForbiddenException)
+    }
+    // Ten minutes and a second later.
+    const now = jest.spyOn(Date, 'now').mockReturnValue((Number(q.exp) + 1) * 1000)
+    await expect(service.reportFile(q, READERS)).rejects.toBeInstanceOf(ForbiddenException)
+    now.mockRestore()
+    // Deactivated, or moved to a role that cannot read the register, since the link was made.
+    people[0].role = 'viewer'
+    await expect(service.reportFile(q, READERS)).rejects.toBeInstanceOf(ForbiddenException)
+    people[0].role = 'engineer'; people[0].isActive = false
+    await expect(service.reportFile(q, READERS)).rejects.toBeInstanceOf(ForbiddenException)
+  })
+
+  it('refuses the link once the user is taken off the project', async () => {
+    const { service, projects } = linked()
+    const q = queryOf((await service.reportLink({ projectId: PROJECT, month: '2026-11' }, engineer())).url)
+    projects.allowedProjectIds.mockResolvedValue(['another-project'] as any)
+    await expect(service.reportFile(q, READERS)).rejects.toBeInstanceOf(ForbiddenException)
   })
 })

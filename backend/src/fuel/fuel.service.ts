@@ -10,6 +10,16 @@ import { FuelEntryDto, FuelMachineDto, FuelPaymentDto, FuelPaymentReceiptDto, Fu
 import { GENERATOR, MachineInput, matchLogbookName, meterText, normaliseName, readsMinutes, runLedger, summarise } from './fuel-math'
 import { pumpAccount } from './pump-math'
 import { monthBounds, monthlyReport, shiftMonth } from './fuel-report'
+import { renderFuelReportPdf } from './fuel-report-pdf'
+import { reportFileName } from './fuel-report-words'
+import { StorageService } from '../storage/storage.service'
+
+/** How long a report download link works: long enough to open it, not to pass around. */
+export const REPORT_LINK_TTL_SECONDS = 10 * 60
+
+/** What a report download link signs: everything it names, and whom it was made for. */
+export const reportLinkKey = (p: { projectId: string; month: string; fuel: string; uid: string }) =>
+  `fuel-report|${p.projectId}|${p.month}|${p.fuel}|${p.uid}`
 
 /** Today on site. The server runs in UTC; a fill at 2 a.m. in Srinagar belongs to that day. */
 export const siteToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now)
@@ -66,6 +76,7 @@ export class FuelService {
     @InjectRepository(FuelSupplier) private readonly suppliers: Repository<FuelSupplier>,
     @InjectRepository(FuelSupplierEntry) private readonly supplierEntries: Repository<FuelSupplierEntry>,
     @Optional() private readonly dataSource?: DataSource,
+    @Optional() private readonly storage?: StorageService,
   ) {}
 
   /** Project checks here, not only in the guard: an empty assignment list must fail closed. */
@@ -155,6 +166,41 @@ export class FuelService {
       }),
       signOff,
     }
+  }
+
+  /**
+   * A link that downloads the month's report as a PDF when opened in a
+   * browser: the app hands it to the phone's browser, which saves the file.
+   * It works for ten minutes, for the report it names, as the user it was
+   * made for.
+   */
+  async reportLink(q: FuelReportQueryDto, user: User) {
+    await this.authorize(q.projectId, user)
+    // Refused now, in the app, rather than as an error page in the browser.
+    if (`${q.month}-01` > siteToday()) throw new BadRequestException('That month has not started yet')
+    if (!this.storage) throw new BadRequestException('Report downloads are not available on this server')
+    const fuel: FuelType = q.fuel ?? 'diesel'
+    const params = { projectId: q.projectId, month: q.month, fuel, uid: user.id }
+    const { url, path, expiresAt } = this.storage.signedDownloadUrl('fuel/report/file', params, reportLinkKey(params), REPORT_LINK_TTL_SECONDS)
+    return { url, path, expiresAt, fileName: reportFileName(fuel, q.month) }
+  }
+
+  /**
+   * The PDF behind a report link. The signature stands in for a session, so
+   * the user it was made for is checked again: still active, still in a role
+   * that reads the register, still on the project.
+   */
+  async reportFile(q: FuelReportQueryDto & { uid: string; exp: string; sig: string }, roles: UserRole[]) {
+    const fuel: FuelType = q.fuel ?? 'diesel'
+    const key = reportLinkKey({ projectId: q.projectId, month: q.month, fuel, uid: q.uid })
+    const expired = new ForbiddenException('This download link has expired or is not valid. Download the report again from the app.')
+    if (!this.storage?.verifyDownloadUrl(key, Number(q.exp), q.sig)) throw expired
+    const user = await this.dataSource?.getRepository(User).findOne({ where: { id: q.uid } })
+    if (!user || !user.isActive || !roles.includes(user.role)) throw expired
+    const project = await this.authorize(q.projectId, user)
+    const report = await this.report({ projectId: q.projectId, month: q.month, fuel }, user)
+    const pdf = await renderFuelReportPdf(report, { projectName: project?.name })
+    return { pdf, fileName: reportFileName(fuel, q.month) }
   }
 
   /** Resolves the report preparer and project manager names for the bottom sign-off block. */

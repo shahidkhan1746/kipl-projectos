@@ -656,6 +656,33 @@ class DieselNotifier extends StateNotifier<DieselState> {
 
   String? get userName => _userName;
 
+  /// A link to [month]'s report as a PDF (month as YYYY-MM), for the phone's
+  /// browser to download. It works for ten minutes. On failure, [error] says
+  /// why in the server's words, or that there was no answer.
+  Future<({String? url, String? error})> reportLink(String month) async {
+    if (_projectId == null || _projectId.isEmpty) {
+      return (url: null, error: 'Your project assignment is missing. Contact an administrator.');
+    }
+    try {
+      final response = await _dio.get(ApiEndpoints.fuelReportLink, queryParameters: {
+        'projectId': _projectId,
+        'month': month,
+        'fuel': fuelType,
+      });
+      final data = response.data as Map?;
+      // Joined to the address this app already reaches the API at, so the link
+      // works whatever the server takes its own address to be.
+      final path = data?['path'] as String?;
+      final url = path != null && path.isNotEmpty
+          ? '${_dio.options.baseUrl.replaceAll(RegExp(r'/+$'), '')}/$path'
+          : data?['url'] as String?;
+      if (url == null || url.isEmpty) return (url: null, error: 'The server sent no link. Try again.');
+      return (url: url, error: null);
+    } on DioException catch (e) {
+      return (url: null, error: dioErrorMessage(e, 'Could not get the report. Check the connection and try again.'));
+    }
+  }
+
   /// This month so far.
   Future<void> init() async {
     state = state.copyWith(isLoading: true);
